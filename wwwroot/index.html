@@ -1,5 +1,1223 @@
-<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MiniRBAC</title><style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.6}code{background:rgba(127,127,127,.15);padding:1px 5px;border-radius:4px}.muted{opacity:.7}</style></head>
-<body><h1>MiniRBAC</h1><p class="muted">Phân quyền tập trung (convert Sys_Access): role / permission / grant / assign + check API cho cả fleet. Mô hình ALLOW: chưa grant = chặn.</p>
-<ul><li><code>POST/GET /api/roles</code> · <code>POST/GET /api/permissions</code></li><li><code>POST /api/roles/{code}/grant|revoke</code></li><li><code>POST /api/users/{user}/assign|unassign</code> · <code>GET /api/users/{user}/permissions</code></li><li><code>GET /api/check?user=&permission=</code> → allowed</li></ul>
-<p class="muted">SSO <code>/api/whoami</code>. Swagger <a href="/swagger">/swagger</a>.</p></body></html>
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231e293b'/><text x='16' y='21' text-anchor='middle' fill='white' font-family='sans-serif' font-size='14' font-weight='bold'>MR</text></svg>">
+<title>MiniRBAC — Quản trị Phân quyền Tập trung</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --brand: #1e293b;
+  --brand-hover: #0f172a;
+  --brand-soft: #f1f5f9;
+  --brand-border: #cbd5e1;
+  --accent: #3b82f6;
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --text: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --border: #e5e7eb;
+  --border-strong: #cbd5e1;
+  --ok: #059669; --ok-bg: #ecfdf5; --ok-border: #a7f3d0;
+  --warn: #d97706; --warn-bg: #fffbeb; --warn-border: #fde68a;
+  --err: #dc2626; --err-bg: #fef2f2; --err-border: #fecaca;
+  --info: #0284c7; --info-bg: #f0f9ff; --info-border: #bae6fd;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
+  --shadow-lg: 0 20px 44px -12px rgba(15, 23, 42, 0.22);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 13.5px; line-height: 1.5; color: var(--text); background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+.mono { font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+.tnum { font-variant-numeric: tabular-nums; }
+code { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--brand); background: #f1f5f9; border: 1px solid #e2e8f0; padding: 1px 6px; border-radius: 5px; }
+h1 { font-size: 20px; font-weight: 800; margin: 0 0 6px; letter-spacing: -0.02em; }
+h2 { font-size: 15.5px; font-weight: 700; margin: 0 0 10px; }
+
+.vc-shell { display: flex; flex-direction: column; min-height: 100vh; width: 100%; }
+.vc-topbar {
+  height: 56px; background: var(--brand); color: #fff;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 0 20px; position: sticky; top: 0; z-index: 40;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+.vc-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: #fff; flex-shrink: 0; cursor: pointer; }
+.vc-brand-mark {
+  width: 34px; height: 34px; border-radius: 9px; background: rgba(255,255,255,0.14);
+  border: 1px solid rgba(255,255,255,0.28); display: grid; place-items: center;
+  font-weight: 800; font-size: 14px; color: #fff;
+}
+.vc-brand-name { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.15; }
+.vc-brand-sub { font-size: 10.5px; color: rgba(255,255,255,0.74); font-weight: 500; }
+
+.vc-top-tabs { display: flex; align-items: stretch; gap: 4px; height: 100%; overflow-x: auto; flex: 1; padding: 0 8px; scrollbar-width: none; }
+.vc-top-tabs::-webkit-scrollbar { display: none; }
+.vc-top-tab {
+  border: none; background: transparent; color: rgba(255,255,255,0.8);
+  padding: 0 14px; font-family: inherit; font-size: 13.5px; font-weight: 600;
+  cursor: pointer; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  position: relative; transition: color .14s, background .14s;
+}
+.vc-top-tab:hover { color: #fff; background: rgba(255,255,255,0.09); }
+.vc-top-tab.active { color: #fff; font-weight: 700; background: rgba(255,255,255,0.06); }
+.vc-top-tab.active::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px; background: #fff; border-radius: 3px 3px 0 0; }
+
+.vc-top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.vc-top-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px;
+  border-radius: 8px; border: 1px solid rgba(255,255,255,0.24); background: rgba(255,255,255,0.11);
+  color: #fff; font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  text-decoration: none; transition: background .14s; white-space: nowrap;
+}
+.vc-top-btn:hover { background: rgba(255,255,255,0.22); }
+.vc-kbd { font-family: 'JetBrains Mono', monospace; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,0.28); color: #fff; }
+
+.vc-body { display: flex; flex: 1; min-height: calc(100vh - 56px); }
+.vc-sidebar {
+  width: 242px; min-width: 242px; background: #fff; border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; position: sticky; top: 56px; height: calc(100vh - 56px);
+  transition: width .18s ease, min-width .18s ease; z-index: 20;
+}
+.vc-sidebar.collapsed { width: 58px; min-width: 58px; }
+.vc-sidebar-head { padding: 12px 14px; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vc-sidebar-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--brand); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-collapse-btn { border: 1px solid var(--border); background: #fff; color: var(--brand); width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
+.vc-collapse-btn:hover { background: var(--brand-soft); border-color: var(--brand-border); }
+.vc-sidebar-search { padding: 10px 12px 4px; }
+.vc-sidebar-search input { width: 100%; padding: 6.5px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; background: var(--surface-subtle); }
+.vc-sidebar-search input:focus { outline: none; border-color: var(--brand); background: #fff; }
+.vc-subnav { flex: 1; overflow-y: auto; padding: 8px 10px 18px; }
+.vc-sublink {
+  width: 100%; border: none; background: transparent; text-align: left; cursor: pointer; font-family: inherit;
+  display: flex; align-items: center; gap: 9px; padding: 9px 11px; margin: 2px 0;
+  border-radius: 8px; color: #334155; font-size: 13px; font-weight: 500; transition: background .12s, color .12s;
+}
+.vc-sublink:hover { background: var(--brand-soft); color: var(--brand); }
+.vc-sublink.active { background: var(--brand-soft); color: var(--brand); font-weight: 700; box-shadow: inset 3px 0 0 var(--brand); }
+.vc-sub-badge { margin-left: auto; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; white-space: nowrap; }
+.vc-sublink.active .vc-sub-badge { background: #fff; color: var(--brand); border-color: var(--brand-border); }
+.vc-sidebar.collapsed .vc-sublink span,
+.vc-sidebar.collapsed .vc-sidebar-title,
+.vc-sidebar.collapsed .vc-sidebar-search,
+.vc-sidebar.collapsed .vc-sidebar-foot { display: none; }
+.vc-sidebar.collapsed .vc-sublink { justify-content: center; padding: 10px; }
+.vc-sidebar-foot { padding: 10px 12px; border-top: 1px solid #f1f5f9; font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; justify-content: space-between; }
+
+.vc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vc-subbar {
+  background: #fff; border-bottom: 1px solid var(--border); padding: 9px 24px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.breadcrumb { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-muted); }
+.breadcrumb strong { color: var(--text); font-weight: 700; font-size: 14px; }
+.subbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.topbar-pill { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-subtle); border: 1px solid var(--border); padding: 4px 10px; border-radius: 8px; font-size: 12px; }
+.content-body { padding: 20px 24px 40px; max-width: 1520px; width: 100%; margin: 0 auto; }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-xs); padding: 18px 20px; margin-bottom: 18px; }
+.card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9; }
+.card-title { margin: 0; font-size: 15.5px; font-weight: 700; }
+.muted { color: var(--text-muted); font-size: 12.5px; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; box-shadow: var(--shadow-xs); display: flex; flex-direction: column; gap: 6px; transition: transform .14s, box-shadow .14s; }
+.kpi:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); border-color: var(--brand-border); }
+.kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kpi-label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.kpi-icon { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-soft); color: var(--brand); border: 1px solid var(--brand-border); display: grid; place-items: center; flex-shrink: 0; }
+.kpi-val { font-size: 24px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.kpi-sub { font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; justify-content: space-between; }
+.delta-up { color: var(--ok); background: var(--ok-bg); padding: 1px 7px; border-radius: 99px; font-weight: 700; font-size: 11px; }
+.delta-warn { color: var(--warn); background: var(--warn-bg); padding: 1px 7px; border-radius: 99px; font-weight: 700; font-size: 11px; }
+.charts-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; margin-bottom: 18px; }
+@media (max-width: 1024px) { .charts-grid { grid-template-columns: 1fr; } }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid transparent; background: var(--brand); color: #fff; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: all .14s; white-space: nowrap; text-decoration: none; }
+.btn:hover:not(:disabled) { background: var(--brand-hover); }
+.btn:disabled { opacity: 0.52; cursor: not-allowed; }
+.btn.primary { background: var(--accent); color: #fff; }
+.btn.primary:hover:not(:disabled) { background: #2563eb; }
+.btn.ghost { background: #fff; border-color: var(--border-strong); color: var(--text); }
+.btn.ghost:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.btn.gray { background: #f1f5f9; border-color: var(--border); color: var(--text-secondary); }
+.btn.success { background: var(--ok); color: #fff; }
+.btn.danger { background: var(--err); color: #fff; }
+.btn.sm { padding: 6px 11px; font-size: 12.5px; }
+.btn.xs { padding: 4px 8px; font-size: 11.5px; border-radius: 6px; }
+
+.toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+.toolbar .sp { flex: 1; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 14px; }
+label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px; }
+input, select, textarea { width: 100%; padding: 7.5px 10px; border: 1px solid var(--border-strong); border-radius: 7px; background: #fff; color: var(--text); font-family: inherit; font-size: 13px; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(30, 41, 59, 0.12); }
+input[type="checkbox"] { width: auto; accent-color: var(--brand); cursor: pointer; }
+
+.table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+thead th { position: sticky; top: 0; background: #f8fafc; color: #334155; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+tbody td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; color: var(--text); vertical-align: middle; }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr.clickable { cursor: pointer; transition: background .1s; }
+tbody tr.clickable:hover { background: #f1f5f9; }
+.right { text-align: right !important; }
+.center { text-align: center !important; }
+
+.badge, .pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; border: 1px solid transparent; }
+.badge.success { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
+.badge.warning { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
+.badge.danger { background: var(--err-bg); color: var(--err); border-color: var(--err-border); }
+.badge.info { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
+.badge.primary { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-border); }
+.badge.secondary, .pill { background: #f1f5f9; color: #475569; border-color: #e2e8f0; }
+
+.flash { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 9px; margin-bottom: 14px; font-size: 13px; font-weight: 500; border: 1px solid transparent; }
+.flash.ok { background: var(--ok-bg); color: #065f46; border-color: var(--ok-border); }
+.flash.err { background: var(--err-bg); color: #991b1b; border-color: var(--err-border); }
+
+.auth-banner {
+  background: linear-gradient(135deg, #1e293b 0%, #334155 100%); color: #fff;
+  border-radius: var(--radius-lg); padding: 20px 24px; margin-bottom: 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+
+/* Slide-Over Detail Drawer */
+.detail-drawer-backdrop {
+  position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); backdrop-filter: blur(2px);
+  display: flex; justify-content: flex-end; z-index: 70; animation: drawerFade .18s ease-out;
+}
+@keyframes drawerFade { from { opacity: 0; } to { opacity: 1; } }
+.detail-drawer {
+  width: min(560px, 100vw); height: 100dvh; background: #fff; border-left: 1px solid var(--border);
+  box-shadow: -14px 0 42px rgba(15, 23, 42, 0.22); display: flex; flex-direction: column; overflow: hidden;
+  animation: drawerSlide .2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes drawerSlide { from { transform: translateX(100%); } to { transform: translateX(0); } }
+.detail-drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; background: #fff; }
+.detail-code-pill { font-family: 'JetBrains Mono', monospace; font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 6px; background: var(--brand-soft); color: var(--brand); border: 1px solid var(--brand-border); }
+.detail-drawer-title { margin: 4px 0 0; font-size: 17px; font-weight: 800; line-height: 1.3; }
+.detail-drawer-subtitle { margin-top: 2px; font-size: 12.5px; color: var(--text-muted); }
+.detail-drawer-close { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border); background: #fff; cursor: pointer; display: grid; place-items: center; flex-shrink: 0; }
+.detail-drawer-close:hover { background: #f1f5f9; }
+.detail-drawer-body { flex: 1; overflow-y: auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 16px; }
+.detail-section { border: 1px solid var(--border); border-radius: var(--radius); background: #fff; overflow: hidden; }
+.detail-section-head { padding: 10px 14px; background: #f8fafc; border-bottom: 1px solid #f1f5f9; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--brand); display: flex; align-items: center; justify-content: space-between; }
+.detail-kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #f1f5f9; }
+.detail-kv { background: #fff; padding: 10px 14px; }
+.detail-kv.full { grid-column: 1 / -1; }
+.detail-kv-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; margin-bottom: 2px; }
+.detail-kv-val { font-size: 13.5px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.detail-drawer-foot { background: #fafbfd; border-top: 1px solid var(--border); padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+
+/* Modals & Command Palette */
+.modal-bg { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
+.modal { background: #fff; border-radius: var(--radius-lg); width: min(560px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: var(--shadow-lg); border: 1px solid var(--border); overflow: hidden; }
+.modal-head { padding: 15px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; background: #fafbfd; }
+.modal-head h2 { margin: 0; font-size: 16px; }
+.modal-body { padding: 18px 20px; overflow-y: auto; }
+.modal-foot { padding: 13px 20px; border-top: 1px solid var(--border); background: #fafbfd; display: flex; justify-content: flex-end; gap: 8px; }
+.cmd-input { border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 14px 18px; font-size: 14.5px; }
+.cmd-input:focus { box-shadow: none; border-bottom-color: var(--brand); }
+.cmd-list { max-height: 360px; overflow-y: auto; padding: 8px; }
+.cmd-item { width: 100%; text-align: left; border: none; background: transparent; padding: 9px 12px; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-family: inherit; font-size: 13px; color: var(--text); }
+.cmd-item:hover { background: var(--brand-soft); color: var(--brand); }
+
+.matrix-cell { text-align: center; cursor: pointer; user-select: none; }
+.matrix-toggle { width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--border-strong); background: #fff; display: inline-grid; place-items: center; font-size: 12px; font-weight: 800; color: transparent; transition: all .12s; }
+.matrix-toggle.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+.matrix-toggle:hover { border-color: var(--brand); }
+
+@media (max-width: 960px) {
+  .vc-topbar { padding: 0 12px; gap: 10px; }
+  .vc-brand-sub { display: none; }
+  .vc-body { flex-direction: column; }
+  .vc-sidebar, .vc-sidebar.collapsed { width: 100%; min-width: 0; height: auto; position: static; }
+  .content-body { padding: 14px; }
+}
+</style>
+</head>
+<body>
+<div class="vc-shell" id="app"></div>
+
+<script>
+(() => {
+  const ICONS = {
+    dashboard: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+    shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
+    key: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>',
+    users: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    grid: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>',
+    activity: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+    building: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/></svg>',
+    search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+    external: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+    chevLeft: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>',
+    chevRight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>'
+  };
+
+  const MODULES = [
+    {
+      id: 'overview', label: 'Tổng quan', icon: 'dashboard',
+      items: [
+        { id: 'dashboard', label: 'Bảng điều khiển', tag: 'KPI', icon: 'dashboard' }
+      ]
+    },
+    {
+      id: 'policy', label: 'Vai trò & Ma trận', icon: 'shield',
+      items: [
+        { id: 'roles', label: 'Danh mục Vai trò', tag: 'Roles', icon: 'shield' },
+        { id: 'permissions', label: 'Danh mục Quyền', tag: 'Perms', icon: 'key' },
+        { id: 'matrix', label: 'Ma trận Phân quyền', tag: 'Matrix', icon: 'grid' }
+      ]
+    },
+    {
+      id: 'access', label: 'Người dùng & Kiểm tra', icon: 'users',
+      items: [
+        { id: 'users', label: 'Người dùng & Gán vai trò', tag: 'Users', icon: 'users' },
+        { id: 'checker', label: 'Kiểm tra Quyền ALLOW', tag: 'Check', icon: 'shield' }
+      ]
+    },
+    {
+      id: 'governance', label: 'Nhật ký & Tổ chức', icon: 'activity',
+      items: [
+        { id: 'audit', label: 'Nhật ký Phân quyền', tag: 'Audit', icon: 'activity' },
+        { id: 'orgs', label: 'Tổ chức & API Key', tag: 'Tenant', icon: 'building' }
+      ]
+    }
+  ];
+
+  const ALL_ITEMS = MODULES.flatMap(m => m.items.map(it => ({ ...it, modId: m.id, modLabel: m.label })));
+
+  // Đọc token từ query/hash nếu điều hướng từ Portal
+  (function captureUrlToken() {
+    const u = new URL(location.href);
+    const qt = u.searchParams.get('token') || new URLSearchParams(location.hash.replace(/^#/, '')).get('token');
+    if (qt) {
+      localStorage.setItem('minirbac_token', qt);
+      u.searchParams.delete('token');
+      history.replaceState(null, '', u.pathname + u.search);
+    }
+  })();
+
+  const state = {
+    tab: 'dashboard',
+    collapsed: false,
+    navFilter: '',
+    cmdOpen: false,
+    cmdQuery: '',
+    authModal: false,
+    ssoAuthority: 'https://minisso.onrender.com',
+    token: localStorage.getItem('minirbac_token') || '',
+    apiKey: localStorage.getItem('minirbac_apikey') || 'demo-rbac',
+    whoami: null,
+    flash: null,
+    drawer: null, // { type: 'role'|'perm'|'user'|'audit', data: ... }
+    modal: null,  // 'new-role' | 'new-perm' | 'assign-user' | 'new-org'
+    data: {
+      dashboard: null,
+      roles: [],
+      permissions: [],
+      matrix: null,
+      users: [],
+      audits: [],
+      orgs: [],
+      checkResult: null
+    },
+    filters: {
+      roleQ: '',
+      permModule: '',
+      permQ: '',
+      matrixModule: '',
+      userQ: '',
+      auditAction: '',
+      auditQ: ''
+    }
+  };
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function fmtTime(s) {
+    if (!s) return '—';
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? String(s) : d.toLocaleString('vi-VN');
+  }
+  function setFlash(ok, text) {
+    state.flash = { ok, text };
+    render();
+    setTimeout(() => { if (state.flash?.text === text) { state.flash = null; render(); } }, 4500);
+  }
+
+  async function apiFetch(path, opts = {}) {
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    if (state.apiKey) headers['X-Api-Key'] = state.apiKey;
+    const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const txt = await res.text();
+    let json = null;
+    try { json = txt ? JSON.parse(txt) : null; } catch { json = { raw: txt }; }
+    if (res.status === 401) {
+      state.whoami = null;
+      throw new Error('Phiên đăng nhập SSO chưa có hoặc đã hết hạn (401).');
+    }
+    if (!res.ok) throw new Error(json?.error || `Lỗi HTTP ${res.status}`);
+    return json;
+  }
+
+  async function loadConfigAndSession() {
+    try {
+      const cfg = await fetch('/api/auth/config').then(r => r.json());
+      if (cfg?.ssoAuthority) state.ssoAuthority = cfg.ssoAuthority;
+    } catch { /* giữ mặc định */ }
+    if (state.token) {
+      try {
+        state.whoami = await apiFetch('/api/whoami');
+        await loadCurrentTab();
+      } catch {
+        state.whoami = null;
+      }
+    }
+    render();
+  }
+
+  async function loadCurrentTab() {
+    if (!state.token) return;
+    try {
+      const t = state.tab;
+      if (t === 'dashboard') {
+        state.data.dashboard = await apiFetch('/api/dashboard');
+      } else if (t === 'roles') {
+        const r = await apiFetch('/api/roles');
+        state.data.roles = r.items || [];
+      } else if (t === 'permissions') {
+        const r = await apiFetch('/api/permissions');
+        state.data.permissions = r.items || [];
+      } else if (t === 'matrix') {
+        state.data.matrix = await apiFetch('/api/matrix');
+      } else if (t === 'users') {
+        const [u, r] = await Promise.all([apiFetch('/api/users'), apiFetch('/api/roles')]);
+        state.data.users = u.items || [];
+        state.data.roles = r.items || [];
+      } else if (t === 'checker') {
+        const [u, p] = await Promise.all([apiFetch('/api/users'), apiFetch('/api/permissions')]);
+        state.data.users = u.items || [];
+        state.data.permissions = p.items || [];
+      } else if (t === 'audit') {
+        const qs = new URLSearchParams();
+        if (state.filters.auditAction) qs.set('action', state.filters.auditAction);
+        if (state.filters.auditQ) qs.set('q', state.filters.auditQ);
+        const r = await apiFetch('/api/audit-logs?' + qs.toString());
+        state.data.audits = r.items || [];
+      } else if (t === 'orgs') {
+        const r = await apiFetch('/api/orgs');
+        state.data.orgs = r.items || [];
+      }
+    } catch (e) {
+      setFlash(false, e.message);
+    }
+    render();
+  }
+
+  function navigate(tabId) {
+    state.tab = tabId;
+    state.drawer = null;
+    loadCurrentTab();
+    render();
+  }
+
+  async function openRoleDrawer(code) {
+    try {
+      const [detail, allPerms] = await Promise.all([
+        apiFetch('/api/roles/' + encodeURIComponent(code)),
+        state.data.permissions.length ? Promise.resolve({ items: state.data.permissions }) : apiFetch('/api/permissions')
+      ]);
+      state.data.permissions = allPerms.items || [];
+      state.drawer = { type: 'role', data: detail };
+      render();
+    } catch (e) { setFlash(false, e.message); }
+  }
+
+  async function openPermDrawer(code) {
+    try {
+      const matrix = await apiFetch('/api/matrix');
+      state.data.matrix = matrix;
+      const perm = (matrix.permissions || []).find(p => p.Code === code || p.code === code);
+      if (!perm) return;
+      state.drawer = { type: 'perm', data: perm, matrix };
+      render();
+    } catch (e) { setFlash(false, e.message); }
+  }
+
+  async function openUserDrawer(userKey) {
+    try {
+      const [eff, roles] = await Promise.all([
+        apiFetch('/api/users/' + encodeURIComponent(userKey) + '/permissions'),
+        state.data.roles.length ? Promise.resolve({ items: state.data.roles }) : apiFetch('/api/roles')
+      ]);
+      state.data.roles = roles.items || [];
+      state.drawer = { type: 'user', data: eff, checkRes: null };
+      render();
+    } catch (e) { setFlash(false, e.message); }
+  }
+
+  function openAuditDrawer(log) {
+    state.drawer = { type: 'audit', data: log };
+    render();
+  }
+
+  function renderBarChart(rows) {
+    if (!rows.length) return '<p class="muted">Chưa có dữ liệu vai trò.</p>';
+    const max = Math.max(1, ...rows.map(r => Math.max(r.grants, r.users)));
+    const w = 540, h = 210, padL = 36, padB = 34, padT = 18, padR = 12;
+    const cw = w - padL - padR, ch = h - padT - padB, step = cw / rows.length, bw = Math.min(34, step * 0.52);
+    const grid = [0, 0.25, 0.5, 0.75, 1].map(t => {
+      const y = padT + ch * (1 - t);
+      return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#e2e8f0" stroke-dasharray="${t ? '3 3' : ''}"/>` +
+        `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#64748b">${Math.round(max * t)}</text>`;
+    }).join('');
+    const bars = rows.map((r, i) => {
+      const bh = (r.grants / max) * ch;
+      const x = padL + i * step + (step - bw) / 2;
+      const y = padT + ch - bh;
+      return `<g><title>${esc(r.code)}: ${r.grants} quyền · ${r.users} người dùng</title>` +
+        `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(3, bh)}" rx="5" fill="#1e293b" opacity="0.9"/>` +
+        `<text x="${x + bw / 2}" y="${y - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">${r.grants}</text>` +
+        `<text x="${x + bw / 2}" y="${h - 10}" text-anchor="middle" font-size="10.5" fill="#475569">${esc(r.code)}</text></g>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block">${grid}${bars}</svg>`;
+  }
+
+  function renderDonut(byModule) {
+    const palette = ['#1e293b', '#3b82f6', '#059669', '#d97706', '#6366f1', '#0891b2'];
+    const total = byModule.reduce((s, x) => s + x.count, 0) || 1;
+    const sum = byModule.reduce((s, x) => s + x.count, 0);
+    const r = 56, c = 2 * Math.PI * r;
+    let off = 0;
+    const circles = byModule.map((m, i) => {
+      const frac = m.count / total;
+      const el = `<circle cx="80" cy="80" r="${r}" fill="none" stroke="${palette[i % palette.length]}" stroke-width="19" stroke-dasharray="${frac * c} ${c}" stroke-dashoffset="${-off}" transform="rotate(-90 80 80)"><title>${esc(m.module)}: ${m.count}</title></circle>`;
+      off += frac * c;
+      return el;
+    }).join('');
+    const legend = byModule.map((m, i) => `<div style="display:flex;align-items:center;justify-content:space-between;font-size:12.5px"><span style="display:inline-flex;align-items:center;gap:7px"><span style="width:9px;height:9px;border-radius:3px;background:${palette[i % palette.length]}"></span>${esc(m.module)}</span><b>${m.count}</b></div>`).join('');
+    return `<div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
+      <svg width="160" height="160" viewBox="0 0 160 160"><circle cx="80" cy="80" r="${r}" fill="none" stroke="#f1f5f9" stroke-width="19"/>${circles}
+        <text x="80" y="76" text-anchor="middle" font-size="22" font-weight="800" fill="#0f172a">${sum}</text>
+        <text x="80" y="94" text-anchor="middle" font-size="11" fill="#64748b">Mã quyền</text></svg>
+      <div style="display:flex;flex-direction:column;gap:7px;flex:1;min-width:130px">${legend}</div></div>`;
+  }
+
+  function renderMainContent() {
+    if (!state.token || !state.whoami) {
+      return `
+        <div class="auth-banner">
+          <div>
+            <h2 style="margin:0 0 4px;color:#fff">Yêu cầu xác thực SSO để quản trị MiniRBAC</h2>
+            <div style="font-size:13px;color:rgba(255,255,255,0.8)">
+              Kết nối tới dịch vụ SSO (<code>${esc(state.ssoAuthority)}</code>) hoặc dán Bearer JWT để tải dữ liệu phân quyền, ma trận và nhật ký.
+            </div>
+          </div>
+          <button class="btn primary" data-act="open-auth">Đăng nhập SSO / Nhập Token</button>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2 class="card-title">Mô hình kiểm soát truy cập ALLOW</h2><span class="badge primary">Zero-Trust Default Deny</span></div>
+          <p class="muted" style="margin:0 0 12px">MiniRBAC vận hành theo cơ chế ALLOW: mọi hành động chưa được cấp phép qua Vai trò đều bị từ chối. Sử dụng nút <b>Đăng nhập SSO</b> ở góc trên để quản trị vai trò, ma trận quyền và kiểm tra quyền thời gian thực.</p>
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-label">API Kiểm tra tập trung</div><div class="kpi-val mono" style="font-size:15px">GET /api/check</div><div class="kpi-sub">Trả về allowed: true / false</div></div>
+            <div class="kpi"><div class="kpi-label">Quyền hiệu lực</div><div class="kpi-val mono" style="font-size:15px">GET /api/users/{key}/permissions</div><div class="kpi-sub">Tổng hợp từ mọi Role đã gán</div></div>
+            <div class="kpi"><div class="kpi-label">Ma trận Grant/Revoke</div><div class="kpi-val mono" style="font-size:15px">POST /api/roles/{code}/grant</div><div class="kpi-sub">Ghi nhận Audit Log tự động</div></div>
+          </div>
+        </div>`;
+    }
+
+    const t = state.tab;
+    if (t === 'dashboard') {
+      const d = state.data.dashboard;
+      if (!d) return '<div class="card"><p class="muted">Đang tải tổng quan bảo mật…</p></div>';
+      return `
+        <div class="toolbar">
+          <div><h1>Tổng quan Phân quyền & Bảo mật</h1><div class="muted">Giám sát vai trò, ma trận quyền và nhật ký kiểm tra truy cập theo tổ chức.</div></div>
+          <div class="sp"></div>
+          <button class="btn ghost sm" data-nav="matrix">Mở Ma trận Quyền</button>
+          <button class="btn sm" data-nav="checker">Kiểm tra Quyền</button>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Vai trò (Roles)</span><span class="kpi-icon">${ICONS.shield}</span></div><div class="kpi-val">${d.rolesCount}</div><div class="kpi-sub"><span>Đang áp dụng</span><span class="delta-up">Active</span></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Mã quyền (Permissions)</span><span class="kpi-icon">${ICONS.key}</span></div><div class="kpi-val">${d.permsCount}</div><div class="kpi-sub"><span>${d.grantsCount} cặp Grant</span><span class="delta-up">ALLOW</span></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Người dùng đã gán</span><span class="kpi-icon">${ICONS.users}</span></div><div class="kpi-val">${d.usersCount}</div><div class="kpi-sub"><span>${d.assignmentsCount} lượt gán vai trò</span></div></div>
+          <div class="kpi"><div class="kpi-top"><span class="kpi-label">Kiểm tra truy cập</span><span class="kpi-icon">${ICONS.activity}</span></div><div class="kpi-val">${d.auditsCount}</div><div class="kpi-sub"><span class="delta-up">${d.allowChecks} ALLOW</span><span class="delta-warn">${d.denyChecks} DENY</span></div></div>
+        </div>
+        <div class="charts-grid">
+          <div class="card"><div class="card-header"><h2 class="card-title">Độ phủ quyền theo Vai trò</h2><span class="muted">Số quyền đã grant</span></div>${renderBarChart(d.roleCoverage || [])}</div>
+          <div class="card"><div class="card-header"><h2 class="card-title">Phân bổ quyền theo Phân hệ</h2><span class="muted">Tổng ${d.permsCount} quyền</span></div>${renderDonut(d.byModule || [])}</div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2 class="card-title">Nhật ký kiểm tra & thay đổi gần đây</h2><button class="btn xs ghost" data-nav="audit">Xem tất cả →</button></div>
+          <div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Hành động</th><th>Người thực hiện</th><th>Mục tiêu</th><th>Kết quả</th></tr></thead>
+            <tbody>${(d.recentAudits || []).map((a, idx) => `<tr class="clickable" data-audit-idx="${idx}" data-audit-src="dash">
+              <td class="mono">${esc(fmtTime(a.createdAt))}</td><td><span class="badge primary">${esc(a.action)}</span></td>
+              <td>${esc(a.actor)}</td><td class="mono">${esc(a.target)}</td>
+              <td>${a.allowed === true ? '<span class="badge success">ALLOW</span>' : a.allowed === false ? '<span class="badge danger">DENY</span>' : '<span class="badge secondary">INFO</span>'}</td>
+            </tr>`).join('')}</tbody></table></div>
+        </div>`;
+    }
+
+    if (t === 'roles') {
+      const q = state.filters.roleQ.trim().toLowerCase();
+      const rows = (state.data.roles || []).filter(r => !q || `${r.code} ${r.name}`.toLowerCase().includes(q));
+      return `
+        <div class="toolbar">
+          <div><h1>Danh mục Vai trò</h1><div class="muted">Nhấp vào một dòng để xem quyền đã cấp, người dùng đang giữ và thao tác trực tiếp.</div></div>
+          <div class="sp"></div>
+          <input style="max-width:240px" placeholder="Lọc mã hoặc tên vai trò…" value="${esc(state.filters.roleQ)}" data-filter="roleQ">
+          <button class="btn" data-modal="new-role">+ Tạo Vai trò</button>
+        </div>
+        <div class="card" style="padding:0"><div class="table-wrap"><table>
+          <thead><tr><th>Mã vai trò</th><th>Tên mô tả</th><th class="right">Số quyền</th><th class="right">Người dùng</th><th></th></tr></thead>
+          <tbody>${rows.map(r => `<tr class="clickable" data-role-row="${esc(r.code)}">
+            <td><span class="detail-code-pill">${esc(r.code)}</span></td><td><b>${esc(r.name)}</b></td>
+            <td class="right tnum">${r.permissions}</td><td class="right tnum">${r.users}</td>
+            <td class="right"><span class="muted">Chi tiết →</span></td></tr>`).join('')}
+            ${rows.length === 0 ? '<tr><td colspan="5" class="muted center" style="padding:24px">Không có vai trò phù hợp.</td></tr>' : ''}
+          </tbody></table></div></div>`;
+    }
+
+    if (t === 'permissions') {
+      const mods = [...new Set((state.data.permissions || []).map(p => p.module || 'General'))];
+      const q = state.filters.permQ.trim().toLowerCase();
+      const rows = (state.data.permissions || []).filter(p =>
+        (!state.filters.permModule || (p.module || 'General') === state.filters.permModule) &&
+        (!q || `${p.code} ${p.name} ${p.module}`.toLowerCase().includes(q)));
+      return `
+        <div class="toolbar">
+          <div><h1>Danh mục Quyền chức năng</h1><div class="muted">Mỗi mã quyền đại diện cho một thao tác nghiệp vụ trong hệ thống.</div></div>
+          <div class="sp"></div>
+          <select style="max-width:160px" data-filter="permModule"><option value="">— Tất cả phân hệ —</option>${mods.map(m => `<option value="${esc(m)}" ${state.filters.permModule === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+          <input style="max-width:220px" placeholder="Tìm mã quyền…" value="${esc(state.filters.permQ)}" data-filter="permQ">
+          <button class="btn" data-modal="new-perm">+ Thêm Quyền</button>
+        </div>
+        <div class="card" style="padding:0"><div class="table-wrap"><table>
+          <thead><tr><th>Mã quyền</th><th>Mô tả nghiệp vụ</th><th>Phân hệ</th><th class="right">Vai trò được cấp</th><th></th></tr></thead>
+          <tbody>${rows.map(p => `<tr class="clickable" data-perm-row="${esc(p.code)}">
+            <td class="mono"><b>${esc(p.code)}</b></td><td>${esc(p.name)}</td>
+            <td><span class="badge info">${esc(p.module || 'General')}</span></td>
+            <td class="right tnum">${p.rolesCount}</td><td class="right"><span class="muted">Chi tiết →</span></td></tr>`).join('')}
+            ${rows.length === 0 ? '<tr><td colspan="5" class="muted center" style="padding:24px">Không có quyền phù hợp.</td></tr>' : ''}
+          </tbody></table></div></div>`;
+    }
+
+    if (t === 'matrix') {
+      const m = state.data.matrix;
+      if (!m) return '<div class="card"><p class="muted">Đang tải ma trận phân quyền…</p></div>';
+      const grantSet = new Set((m.grants || []).map(g => `${g.roleCode}::${g.permissionCode}`));
+      const mods = [...new Set((m.permissions || []).map(p => p.module || 'General'))];
+      const perms = (m.permissions || []).filter(p => !state.filters.matrixModule || (p.module || 'General') === state.filters.matrixModule);
+      return `
+        <div class="toolbar">
+          <div><h1>Ma trận Vai trò × Quyền</h1><div class="muted">Nhấp trực tiếp vào ô để Grant / Revoke quyền cho từng vai trò tức thời.</div></div>
+          <div class="sp"></div>
+          <select style="max-width:180px" data-filter="matrixModule"><option value="">— Mọi phân hệ —</option>${mods.map(x => `<option value="${esc(x)}" ${state.filters.matrixModule === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+          <button class="btn ghost sm" data-modal="new-perm">+ Thêm Quyền</button>
+        </div>
+        <div class="card" style="padding:0"><div class="table-wrap"><table>
+          <thead><tr><th>Mã quyền</th><th>Phân hệ</th>${(m.roles || []).map(r => `<th class="center" title="${esc(r.name)}">${esc(r.code)}</th>`).join('')}</tr></thead>
+          <tbody>${perms.map(p => `<tr>
+            <td class="clickable" data-perm-row="${esc(p.code)}"><b class="mono">${esc(p.code)}</b><div class="muted">${esc(p.name)}</div></td>
+            <td><span class="badge secondary">${esc(p.module || 'General')}</span></td>
+            ${(m.roles || []).map(r => {
+              const on = grantSet.has(`${r.code}::${p.code}`);
+              return `<td class="matrix-cell" data-toggle-grant="${esc(r.code)}|${esc(p.code)}|${on ? '1' : '0'}"><span class="matrix-toggle ${on ? 'on' : ''}">${on ? '✓' : ''}</span></td>`;
+            }).join('')}
+          </tr>`).join('')}</tbody>
+        </table></div></div>`;
+    }
+
+    if (t === 'users') {
+      const q = state.filters.userQ.trim().toLowerCase();
+      const rows = (state.data.users || []).filter(u => !q || `${u.userKey} ${(u.roles || []).join(' ')}`.toLowerCase().includes(q));
+      return `
+        <div class="toolbar">
+          <div><h1>Người dùng & Vai trò được gán</h1><div class="muted">Nhấp vào người dùng để gán/gỡ vai trò và xem quyền hiệu lực.</div></div>
+          <div class="sp"></div>
+          <input style="max-width:240px" placeholder="Tìm email / userKey…" value="${esc(state.filters.userQ)}" data-filter="userQ">
+          <button class="btn" data-modal="assign-user">+ Gán vai trò</button>
+        </div>
+        <div class="card" style="padding:0"><div class="table-wrap"><table>
+          <thead><tr><th>Định danh người dùng</th><th>Các vai trò</th><th class="right">Quyền hiệu lực</th><th></th></tr></thead>
+          <tbody>${rows.map(u => `<tr class="clickable" data-user-row="${esc(u.userKey)}">
+            <td><b class="mono">${esc(u.userKey)}</b></td>
+            <td>${(u.roles || []).map(rc => `<span class="badge primary" style="margin-right:4px">${esc(rc)}</span>`).join('')}</td>
+            <td class="right tnum"><b>${u.permissionCount}</b></td>
+            <td class="right"><span class="muted">Chi tiết →</span></td></tr>`).join('')}
+            ${rows.length === 0 ? '<tr><td colspan="4" class="muted center" style="padding:24px">Chưa có người dùng được gán vai trò.</td></tr>' : ''}
+          </tbody></table></div></div>`;
+    }
+
+    if (t === 'checker') {
+      const users = state.data.users || [];
+      const perms = state.data.permissions || [];
+      const res = state.data.checkResult;
+      return `
+        <div class="toolbar"><div><h1>Kiểm tra Quyền truy cập (ALLOW Engine)</h1><div class="muted">Mô phỏng lời gọi <code>GET /api/check</code> từ các ứng dụng trong hệ thống.</div></div></div>
+        <div class="card">
+          <div class="form-grid">
+            <div><label>Người dùng (UserKey)</label>
+              <input id="chk-user" list="chk-users-dl" value="${esc(users[0]?.userKey || 'admin@minisso.dev')}" placeholder="email hoặc sub…">
+              <datalist id="chk-users-dl">${users.map(u => `<option value="${esc(u.userKey)}"></option>`).join('')}</datalist>
+            </div>
+            <div><label>Mã quyền (Permission)</label>
+              <input id="chk-perm" list="chk-perms-dl" value="${esc(perms[0]?.code || 'VEHICLE.DELIVER')}" placeholder="VD: PARTS.ORDER.CONFIRM">
+              <datalist id="chk-perms-dl">${perms.map(p => `<option value="${esc(p.code)}">${esc(p.name)}</option>`).join('')}</datalist>
+            </div>
+            <div style="display:flex;align-items:flex-end"><button class="btn primary" id="btn-run-check" style="width:100%">Kiểm tra quyền ngay</button></div>
+          </div>
+        </div>
+        ${res ? `<div class="card" style="border-left:5px solid ${res.allowed ? 'var(--ok)' : 'var(--err)'}">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+            <div>
+              <div class="muted">Kết quả đánh giá quyền cho <b class="mono">${esc(res.userKey)}</b></div>
+              <h2 style="margin:4px 0 0">${esc(res.permission)} → ${res.allowed ? '<span style="color:var(--ok)">ĐƯỢC PHÉP (ALLOW)</span>' : '<span style="color:var(--err)">TỪ CHỐI (DENY)</span>'}</h2>
+            </div>
+            <span class="badge ${res.allowed ? 'success' : 'danger'}" style="font-size:13px;padding:6px 14px">${res.allowed ? 'ALLOWED' : 'DENIED'}</span>
+          </div>
+          <div style="margin-top:10px" class="muted">Vai trò hiện có: ${(res.roles || []).length ? res.roles.map(r => `<span class="badge primary" style="margin-right:4px">${esc(r)}</span>`).join('') : '<i>Không có vai trò nào</i>'}</div>
+        </div>` : ''}`;
+    }
+
+    if (t === 'audit') {
+      const rows = state.data.audits || [];
+      return `
+        <div class="toolbar">
+          <div><h1>Nhật ký Phân quyền & Kiểm tra</h1><div class="muted">Lưu vết mọi thao tác cấp quyền, thu hồi, gán vai trò và kết quả kiểm tra truy cập.</div></div>
+          <div class="sp"></div>
+          <select style="max-width:170px" data-filter="auditAction">
+            <option value="">— Mọi hành động —</option>
+            ${['GRANT', 'REVOKE', 'ASSIGN', 'UNASSIGN', 'CHECK', 'ROLE.CREATE', 'PERMISSION.CREATE'].map(a => `<option value="${a}" ${state.filters.auditAction === a ? 'selected' : ''}>${a}</option>`).join('')}
+          </select>
+          <input style="max-width:220px" placeholder="Tìm target / actor…" value="${esc(state.filters.auditQ)}" data-filter="auditQ">
+          <button class="btn ghost sm" id="btn-audit-refresh">Lọc</button>
+        </div>
+        <div class="card" style="padding:0"><div class="table-wrap"><table>
+          <thead><tr><th>Thời gian</th><th>Hành động</th><th>Tác nhân</th><th>Đối tượng</th><th>Chi tiết</th><th>Kết quả</th></tr></thead>
+          <tbody>${rows.map((a, idx) => `<tr class="clickable" data-audit-idx="${idx}" data-audit-src="list">
+            <td class="mono">${esc(fmtTime(a.createdAt))}</td>
+            <td><span class="badge primary">${esc(a.action)}</span></td>
+            <td>${esc(a.actor)}</td>
+            <td class="mono"><b>${esc(a.target)}</b></td>
+            <td class="muted">${esc(a.detail || '—')}</td>
+            <td>${a.allowed === true ? '<span class="badge success">ALLOW</span>' : a.allowed === false ? '<span class="badge danger">DENY</span>' : '<span class="badge secondary">INFO</span>'}</td>
+          </tr>`).join('')}
+            ${rows.length === 0 ? '<tr><td colspan="6" class="muted center" style="padding:24px">Chưa có nhật ký phù hợp.</td></tr>' : ''}
+          </tbody></table></div></div>`;
+    }
+
+    if (t === 'orgs') {
+      const rows = state.data.orgs || [];
+      return `
+        <div class="toolbar">
+          <div><h1>Tổ chức & API Key (Multi-Tenant)</h1><div class="muted">Chuyển đổi ngữ cảnh tổ chức qua header <code>X-Api-Key</code> hoặc cookie <code>org_key</code>.</div></div>
+          <div class="sp"></div>
+          <button class="btn" data-modal="new-org">+ Đăng ký Tổ chức</button>
+        </div>
+        <div class="card" style="padding:0"><div class="table-wrap"><table>
+          <thead><tr><th>Tên tổ chức</th><th>API Key</th><th>Ngày tạo</th><th>Trạng thái</th><th class="right">Thao tác</th></tr></thead>
+          <tbody>${rows.map(o => `<tr>
+            <td><b>${esc(o.name)}</b></td>
+            <td class="mono">${esc(o.apiKey)}</td>
+            <td class="mono">${esc(fmtTime(o.createdAt))}</td>
+            <td>${o.current ? '<span class="badge success">Đang hoạt động</span>' : '<span class="badge secondary">Khả dụng</span>'}</td>
+            <td class="right"><button class="btn xs ${o.current ? 'gray' : 'primary'}" data-switch-org="${esc(o.apiKey)}">${o.current ? 'Đang chọn' : 'Chuyển sang'}</button></td>
+          </tr>`).join('')}</tbody></table></div></div>`;
+    }
+    return '';
+  }
+
+  function renderDrawer() {
+    const dr = state.drawer;
+    if (!dr) return '';
+    let head = '', body = '', foot = '';
+
+    if (dr.type === 'role') {
+      const r = dr.data;
+      const grantedSet = new Set((r.permissions || []).map(p => p.code));
+      const availablePerms = (state.data.permissions || []).filter(p => !grantedSet.has(p.code));
+      head = `<div><span class="detail-code-pill">${esc(r.code)}</span><h2 class="detail-drawer-title">${esc(r.name)}</h2><div class="detail-drawer-subtitle">${(r.permissions || []).length} quyền được cấp · ${(r.users || []).length} người dùng</div></div>`;
+      body = `
+        <div class="detail-section"><div class="detail-section-head">Cấp thêm quyền cho vai trò</div>
+          <div style="padding:12px 14px;display:flex;gap:8px">
+            <select id="dr-grant-perm">${availablePerms.map(p => `<option value="${esc(p.code)}">${esc(p.code)} — ${esc(p.name)}</option>`).join('')}</select>
+            <button class="btn sm primary" id="dr-grant-btn" ${availablePerms.length ? '' : 'disabled'}>+ Grant</button>
+          </div>
+        </div>
+        <div class="detail-section"><div class="detail-section-head"><span>Quyền đã cấp (${(r.permissions || []).length})</span></div>
+          <div class="table-wrap" style="border:none"><table><tbody>
+            ${(r.permissions || []).map(p => `<tr><td><b class="mono">${esc(p.code)}</b><div class="muted">${esc(p.name)}</div></td><td><span class="badge info">${esc(p.module || 'General')}</span></td><td class="right"><button class="btn xs danger" data-dr-revoke="${esc(r.code)}|${esc(p.code)}">Thu hồi</button></td></tr>`).join('')}
+            ${!(r.permissions || []).length ? '<tr><td class="muted center" style="padding:16px">Chưa được cấp quyền nào.</td></tr>' : ''}
+          </tbody></table></div>
+        </div>
+        <div class="detail-section"><div class="detail-section-head"><span>Người dùng giữ vai trò (${(r.users || []).length})</span></div>
+          <div style="padding:12px 14px;display:flex;gap:8px;border-bottom:1px solid #f1f5f9">
+            <input id="dr-role-user" placeholder="email hoặc sub người dùng…">
+            <button class="btn sm" id="dr-role-assign-btn">+ Gán</button>
+          </div>
+          <div class="table-wrap" style="border:none"><table><tbody>
+            ${(r.users || []).map(uk => `<tr><td class="mono">${esc(uk)}</td><td class="right"><button class="btn xs ghost" data-dr-unassign="${esc(uk)}|${esc(r.code)}">Gỡ</button></td></tr>`).join('')}
+            ${!(r.users || []).length ? '<tr><td class="muted center" style="padding:14px">Chưa gán cho người dùng nào.</td></tr>' : ''}
+          </tbody></table></div>
+        </div>`;
+      foot = `<button class="btn danger sm" id="dr-del-role" data-code="${esc(r.code)}">Xóa vai trò</button><button class="btn gray sm" data-close-drawer>Đóng</button>`;
+    } else if (dr.type === 'perm') {
+      const p = dr.data;
+      const m = dr.matrix;
+      const grantSet = new Set((m.grants || []).map(g => `${g.roleCode}::${g.permissionCode}`));
+      head = `<div><span class="detail-code-pill">${esc(p.module || 'General')}</span><h2 class="detail-drawer-title mono">${esc(p.code)}</h2><div class="detail-drawer-subtitle">${esc(p.name)}</div></div>`;
+      body = `
+        <div class="detail-section"><div class="detail-section-head">Vai trò sở hữu quyền này</div>
+          <div class="table-wrap" style="border:none"><table><tbody>
+            ${(m.roles || []).map(r => {
+              const on = grantSet.has(`${r.code}::${p.code}`);
+              return `<tr><td><b>${esc(r.code)}</b><div class="muted">${esc(r.name)}</div></td>
+                <td class="right"><button class="btn xs ${on ? 'success' : 'ghost'}" data-dr-perm-toggle="${esc(r.code)}|${esc(p.code)}|${on ? '1' : '0'}">${on ? '✓ Đang Grant (Bấm thu hồi)' : '+ Cấp cho Role'}</button></td></tr>`;
+            }).join('')}
+          </tbody></table></div>
+        </div>`;
+      foot = `<button class="btn danger sm" id="dr-del-perm" data-code="${esc(p.code)}">Xóa quyền</button><button class="btn gray sm" data-close-drawer>Đóng</button>`;
+    } else if (dr.type === 'user') {
+      const u = dr.data;
+      const assigned = new Set(u.roles || []);
+      const avail = (state.data.roles || []).filter(r => !assigned.has(r.code));
+      head = `<div><span class="detail-code-pill">USER ACCESS</span><h2 class="detail-drawer-title mono">${esc(u.userKey)}</h2><div class="detail-drawer-subtitle">${(u.roles || []).length} vai trò · ${(u.permissions || []).length} quyền hiệu lực</div></div>`;
+      body = `
+        <div class="detail-section"><div class="detail-section-head">Gán thêm vai trò</div>
+          <div style="padding:12px 14px;display:flex;gap:8px">
+            <select id="dr-user-role">${avail.map(r => `<option value="${esc(r.code)}">${esc(r.code)} — ${esc(r.name)}</option>`).join('')}</select>
+            <button class="btn sm primary" id="dr-user-assign-btn" ${avail.length ? '' : 'disabled'}>+ Gán Role</button>
+          </div>
+        </div>
+        <div class="detail-section"><div class="detail-section-head">Vai trò đang giữ</div>
+          <div style="padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px">
+            ${(u.roles || []).map(rc => `<span class="badge primary">${esc(rc)} <button type="button" style="border:none;background:none;cursor:pointer;color:inherit;font-weight:800;padding:0 2px" data-dr-user-unassign="${esc(u.userKey)}|${esc(rc)}">×</button></span>`).join('')}
+            ${!(u.roles || []).length ? '<span class="muted">Chưa có vai trò.</span>' : ''}
+          </div>
+        </div>
+        <div class="detail-section"><div class="detail-section-head">Quyền hiệu lực (${(u.permissions || []).length})</div>
+          <div style="padding:12px 14px;display:flex;flex-wrap:wrap;gap:6px">
+            ${(u.permissions || []).map(pc => `<span class="badge success mono">${esc(pc)}</span>`).join('')}
+            ${!(u.permissions || []).length ? '<span class="muted">Không có quyền hiệu lực (mặc định chặn).</span>' : ''}
+          </div>
+        </div>`;
+      foot = `<button class="btn gray sm" data-close-drawer>Đóng</button>`;
+    } else if (dr.type === 'audit') {
+      const a = dr.data;
+      head = `<div><span class="detail-code-pill">${esc(a.action)}</span><h2 class="detail-drawer-title">${esc(a.target)}</h2><div class="detail-drawer-subtitle">${esc(fmtTime(a.createdAt))}</div></div>`;
+      body = `
+        <div class="detail-section"><div class="detail-section-head">Chi tiết sự kiện</div>
+          <div class="detail-kv-grid">
+            <div class="detail-kv"><div class="detail-kv-label">ID Nhật ký</div><div class="detail-kv-val mono">#${esc(a.id)}</div></div>
+            <div class="detail-kv"><div class="detail-kv-label">Kết quả</div><div class="detail-kv-val">${a.allowed === true ? '<span class="badge success">ALLOW</span>' : a.allowed === false ? '<span class="badge danger">DENY</span>' : '<span class="badge secondary">INFO</span>'}</div></div>
+            <div class="detail-kv"><div class="detail-kv-label">Tác nhân (Actor)</div><div class="detail-kv-val mono">${esc(a.actor)}</div></div>
+            <div class="detail-kv"><div class="detail-kv-label">Hành động</div><div class="detail-kv-val">${esc(a.action)}</div></div>
+            <div class="detail-kv full"><div class="detail-kv-label">Đối tượng</div><div class="detail-kv-val mono">${esc(a.target)}</div></div>
+            <div class="detail-kv full"><div class="detail-kv-label">Mô tả chi tiết</div><div class="detail-kv-val">${esc(a.detail || '—')}</div></div>
+          </div>
+        </div>`;
+      foot = `<button class="btn gray sm" data-close-drawer>Đóng</button>`;
+    }
+
+    return `<div class="detail-drawer-backdrop" id="drawer-bg">
+      <div class="detail-drawer" role="dialog" aria-modal="true">
+        <div class="detail-drawer-head"><div>${head}</div><button class="detail-drawer-close" data-close-drawer aria-label="Đóng">✕</button></div>
+        <div class="detail-drawer-body">${body}</div>
+        <div class="detail-drawer-foot">${foot}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderModal() {
+    if (state.cmdOpen) {
+      const q = state.cmdQuery.trim().toLowerCase();
+      const hits = ALL_ITEMS.filter(it => !q || `${it.label} ${it.modLabel} ${it.tag}`.toLowerCase().includes(q));
+      return `<div class="modal-bg" id="cmd-bg"><div class="modal" style="width:min(560px,100%)">
+        <input class="cmd-input" id="cmd-input" autofocus value="${esc(state.cmdQuery)}" placeholder="Tìm nhanh phân hệ, ma trận, kiểm tra quyền… (Esc để đóng)">
+        <div class="cmd-list">${hits.map(it => `<button class="cmd-item" data-cmd-nav="${it.id}"><span><b>${esc(it.label)}</b> <span class="muted">(${esc(it.modLabel)})</span></span><span class="pill">${esc(it.tag)}</span></button>`).join('')}</div>
+      </div></div>`;
+    }
+    if (state.authModal) {
+      return `<div class="modal-bg" id="modal-bg"><div class="modal">
+        <div class="modal-head"><h2>Xác thực SSO MiniRBAC</h2><button class="btn xs gray" data-close-modal>Đóng</button></div>
+        <div class="modal-body">
+          <div style="margin-bottom:14px">
+            <div style="font-weight:700;margin-bottom:6px">Cách 1: Đăng nhập qua SSO (${esc(state.ssoAuthority)})</div>
+            <div class="form-grid">
+              <div><label>Email tài khoản</label><input id="sso-email" value="admin@minisso.dev" placeholder="admin@minisso.dev"></div>
+              <div><label>Mật khẩu</label><input id="sso-pass" type="password" value="Admin@123" placeholder="••••••••"></div>
+            </div>
+            <button class="btn primary sm" id="btn-sso-login" style="margin-top:10px">Đăng nhập & Lấy JWT</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+          <div>
+            <div style="font-weight:700;margin-bottom:6px">Cách 2: Dán Bearer JWT thủ công</div>
+            <textarea id="sso-raw-token" rows="3" class="mono" placeholder="eyJhbGciOiJSUzI1NiIs...">${esc(state.token)}</textarea>
+            <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end">
+              ${state.token ? '<button class="btn danger sm" id="btn-sso-logout">Đăng xuất</button>' : ''}
+              <button class="btn sm" id="btn-save-token">Áp dụng Token</button>
+            </div>
+          </div>
+        </div>
+      </div></div>`;
+    }
+    if (!state.modal) return '';
+    if (state.modal === 'new-role') {
+      return `<div class="modal-bg" id="modal-bg"><div class="modal">
+        <div class="modal-head"><h2>Tạo Vai trò mới</h2><button class="btn xs gray" data-close-modal>Đóng</button></div>
+        <div class="modal-body"><div class="form-grid">
+          <div><label>Mã vai trò *</label><input id="m-role-code" placeholder="VD: AUDITOR"></div>
+          <div><label>Tên mô tả *</label><input id="m-role-name" placeholder="VD: Kiểm toán nội bộ"></div>
+        </div></div>
+        <div class="modal-foot"><button class="btn gray sm" data-close-modal>Hủy</button><button class="btn primary sm" id="m-save-role">Lưu Vai trò</button></div>
+      </div></div>`;
+    }
+    if (state.modal === 'new-perm') {
+      return `<div class="modal-bg" id="modal-bg"><div class="modal">
+        <div class="modal-head"><h2>Thêm Quyền chức năng</h2><button class="btn xs gray" data-close-modal>Đóng</button></div>
+        <div class="modal-body"><div class="form-grid">
+          <div><label>Mã quyền *</label><input id="m-perm-code" placeholder="VD: ORDER.EXPORT"></div>
+          <div><label>Tên chức năng *</label><input id="m-perm-name" placeholder="VD: Xuất đơn hàng"></div>
+          <div><label>Phân hệ</label><input id="m-perm-mod" value="System" placeholder="Vehicle / Parts / Form / HR"></div>
+        </div></div>
+        <div class="modal-foot"><button class="btn gray sm" data-close-modal>Hủy</button><button class="btn primary sm" id="m-save-perm">Lưu Quyền</button></div>
+      </div></div>`;
+    }
+    if (state.modal === 'assign-user') {
+      return `<div class="modal-bg" id="modal-bg"><div class="modal">
+        <div class="modal-head"><h2>Gán Vai trò cho Người dùng</h2><button class="btn xs gray" data-close-modal>Đóng</button></div>
+        <div class="modal-body"><div class="form-grid">
+          <div><label>Email / Sub người dùng *</label><input id="m-assign-user" placeholder="VD: user@vinacore.vn"></div>
+          <div><label>Vai trò *</label><select id="m-assign-role">${(state.data.roles || []).map(r => `<option value="${esc(r.code)}">${esc(r.code)} — ${esc(r.name)}</option>`).join('')}</select></div>
+        </div></div>
+        <div class="modal-foot"><button class="btn gray sm" data-close-modal>Hủy</button><button class="btn primary sm" id="m-save-assign">Gán vai trò</button></div>
+      </div></div>`;
+    }
+    if (state.modal === 'new-org') {
+      return `<div class="modal-bg" id="modal-bg"><div class="modal">
+        <div class="modal-head"><h2>Đăng ký Tổ chức mới</h2><button class="btn xs gray" data-close-modal>Đóng</button></div>
+        <div class="modal-body"><label>Tên tổ chức *</label><input id="m-org-name" placeholder="VD: Chi nhánh Miền Nam"></div>
+        <div class="modal-foot"><button class="btn gray sm" data-close-modal>Hủy</button><button class="btn primary sm" id="m-save-org">Đăng ký</button></div>
+      </div></div>`;
+    }
+    return '';
+  }
+
+  function render() {
+    const activeMod = MODULES.find(m => m.items.some(it => it.id === state.tab)) || MODULES[0];
+    const activeItem = ALL_ITEMS.find(it => it.id === state.tab) || MODULES[0].items[0];
+    const q = state.navFilter.trim().toLowerCase();
+    const subItems = activeMod.items.filter(it => !q || `${it.label} ${it.tag}`.toLowerCase().includes(q));
+
+    document.getElementById('app').innerHTML = `
+      <header class="vc-topbar">
+        <div class="vc-brand" data-nav="dashboard">
+          <div class="vc-brand-mark">MR</div>
+          <div><div class="vc-brand-name">MiniRBAC</div><div class="vc-brand-sub">Security & Access Control</div></div>
+        </div>
+        <nav class="vc-top-tabs" aria-label="Phân hệ chính">
+          ${MODULES.map(m => `<button type="button" class="vc-top-tab ${m.id === activeMod.id ? 'active' : ''}" data-mod="${m.id}">${ICONS[m.icon]}<span>${esc(m.label)}</span></button>`).join('')}
+        </nav>
+        <div class="vc-top-right">
+          <button type="button" class="vc-top-btn" id="btn-cmd">${ICONS.search}<span>Tìm nhanh</span><span class="vc-kbd">Ctrl+K</span></button>
+          <a href="https://minisso.onrender.com/portal" target="_blank" rel="noreferrer" class="vc-top-btn"><span>Portal</span>${ICONS.external}</a>
+        </div>
+      </header>
+      <div class="vc-body">
+        <aside class="vc-sidebar ${state.collapsed ? 'collapsed' : ''}" aria-label="Menu phân hệ con">
+          <div class="vc-sidebar-head">
+            <span class="vc-sidebar-title">${esc(activeMod.label)}</span>
+            <button type="button" class="vc-collapse-btn" id="btn-collapse" title="Thu gọn/Mở rộng">${state.collapsed ? ICONS.chevRight : ICONS.chevLeft}</button>
+          </div>
+          <div class="vc-sidebar-search"><input id="nav-filter" value="${esc(state.navFilter)}" placeholder="Lọc trong ${esc(activeMod.label)}…"></div>
+          <nav class="vc-subnav">
+            ${subItems.map(it => `<button type="button" class="vc-sublink ${it.id === state.tab ? 'active' : ''}" data-nav="${it.id}">${ICONS[it.icon]}<span>${esc(it.label)}</span><span class="vc-sub-badge">${esc(it.tag)}</span></button>`).join('')}
+          </nav>
+          <div class="vc-sidebar-foot"><span>MiniRBAC v2.0</span><span class="mono" style="font-size:10.5px;color:var(--brand)">ALLOW Engine</span></div>
+        </aside>
+        <div class="vc-main">
+          <div class="vc-subbar">
+            <div class="breadcrumb"><span>MiniRBAC</span><span>›</span><span>${esc(activeMod.label)}</span><span>›</span><strong>${esc(activeItem.label)}</strong></div>
+            <div class="subbar-right">
+              <div class="topbar-pill"><span class="muted">ApiKey:</span><b class="mono">${esc(state.apiKey)}</b></div>
+              <button type="button" class="btn xs ${state.whoami ? 'ghost' : 'primary'}" data-act="open-auth">
+                ${state.whoami ? `SSO: ${esc(state.whoami.email || state.whoami.name || state.whoami.sub)}` : 'Đăng nhập SSO'}
+              </button>
+              <a href="/swagger" target="_blank" rel="noreferrer" class="btn xs ghost">Swagger</a>
+            </div>
+          </div>
+          <main class="content-body">
+            ${state.flash ? `<div class="flash ${state.flash.ok ? 'ok' : 'err'}"><span>${esc(state.flash.text)}</span><button class="btn xs gray" id="btn-close-flash">×</button></div>` : ''}
+            ${renderMainContent()}
+          </main>
+        </div>
+      </div>
+      ${renderDrawer()}
+      ${renderModal()}`;
+
+    bindEvents();
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('[data-nav]').forEach(el => el.onclick = () => navigate(el.dataset.nav));
+    document.querySelectorAll('[data-mod]').forEach(el => el.onclick = () => {
+      const m = MODULES.find(x => x.id === el.dataset.mod);
+      if (m && !m.items.some(i => i.id === state.tab)) navigate(m.items[0].id);
+    });
+    document.querySelectorAll('[data-act="open-auth"]').forEach(el => el.onclick = () => { state.authModal = true; render(); });
+    document.querySelectorAll('[data-modal]').forEach(el => el.onclick = () => { state.modal = el.dataset.modal; render(); });
+    document.querySelectorAll('[data-close-modal]').forEach(el => el.onclick = () => { state.modal = null; state.authModal = false; render(); });
+    document.querySelectorAll('[data-close-drawer]').forEach(el => el.onclick = () => { state.drawer = null; render(); });
+    const dbg = document.getElementById('drawer-bg');
+    if (dbg) dbg.onclick = (e) => { if (e.target === dbg) { state.drawer = null; render(); } };
+    const mbg = document.getElementById('modal-bg');
+    if (mbg) mbg.onclick = (e) => { if (e.target === mbg) { state.modal = null; state.authModal = false; render(); } };
+    const cbg = document.getElementById('cmd-bg');
+    if (cbg) cbg.onclick = (e) => { if (e.target === cbg) { state.cmdOpen = false; render(); } };
+
+    const collapse = document.getElementById('btn-collapse');
+    if (collapse) collapse.onclick = () => { state.collapsed = !state.collapsed; render(); };
+    const cmdBtn = document.getElementById('btn-cmd');
+    if (cmdBtn) cmdBtn.onclick = () => { state.cmdOpen = true; state.cmdQuery = ''; render(); };
+    const nf = document.getElementById('nav-filter');
+    if (nf) nf.oninput = (e) => { state.navFilter = e.target.value; render(); document.getElementById('nav-filter')?.focus(); };
+    const cf = document.getElementById('btn-close-flash');
+    if (cf) cf.onclick = () => { state.flash = null; render(); };
+
+    const ci = document.getElementById('cmd-input');
+    if (ci) ci.oninput = (e) => { state.cmdQuery = e.target.value; render(); const x = document.getElementById('cmd-input'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } };
+    document.querySelectorAll('[data-cmd-nav]').forEach(el => el.onclick = () => { state.cmdOpen = false; navigate(el.dataset.cmdNav); });
+
+    document.querySelectorAll('[data-filter]').forEach(el => {
+      const k = el.dataset.filter;
+      el.oninput = (e) => {
+        state.filters[k] = e.target.value;
+        if (k === 'auditAction') loadCurrentTab();
+        else {
+          const id = el.tagName;
+          render();
+        }
+      };
+      if (el.tagName === 'SELECT') el.onchange = (e) => { state.filters[k] = e.target.value; if (k === 'auditAction') loadCurrentTab(); else render(); };
+    });
+
+    document.querySelectorAll('[data-role-row]').forEach(el => el.onclick = () => openRoleDrawer(el.dataset.roleRow));
+    document.querySelectorAll('[data-perm-row]').forEach(el => el.onclick = () => openPermDrawer(el.dataset.permRow));
+    document.querySelectorAll('[data-user-row]').forEach(el => el.onclick = () => openUserDrawer(el.dataset.userRow));
+    document.querySelectorAll('[data-audit-idx]').forEach(el => el.onclick = () => {
+      const src = el.dataset.auditSrc === 'dash' ? (state.data.dashboard?.recentAudits || []) : (state.data.audits || []);
+      const item = src[Number(el.dataset.auditIdx)];
+      if (item) openAuditDrawer(item);
+    });
+
+    document.querySelectorAll('[data-toggle-grant]').forEach(el => el.onclick = async () => {
+      const [roleCode, permCode, isOn] = el.dataset.toggleGrant.split('|');
+      try {
+        await apiFetch(`/api/roles/${encodeURIComponent(roleCode)}/${isOn === '1' ? 'revoke' : 'grant'}`, { method: 'POST', body: { permissionCode: permCode } });
+        setFlash(true, `${isOn === '1' ? 'Đã thu hồi' : 'Đã cấp'} ${permCode} cho ${roleCode}`);
+        await loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    });
+
+    const drGrantBtn = document.getElementById('dr-grant-btn');
+    if (drGrantBtn) drGrantBtn.onclick = async () => {
+      const perm = document.getElementById('dr-grant-perm').value;
+      const roleCode = state.drawer.data.code;
+      try {
+        await apiFetch(`/api/roles/${encodeURIComponent(roleCode)}/grant`, { method: 'POST', body: { permissionCode: perm } });
+        setFlash(true, `Đã grant ${perm} cho ${roleCode}`);
+        await openRoleDrawer(roleCode);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    document.querySelectorAll('[data-dr-revoke]').forEach(el => el.onclick = async () => {
+      const [roleCode, permCode] = el.dataset.drRevoke.split('|');
+      try {
+        await apiFetch(`/api/roles/${encodeURIComponent(roleCode)}/revoke`, { method: 'POST', body: { permissionCode: permCode } });
+        setFlash(true, `Đã thu hồi ${permCode}`);
+        await openRoleDrawer(roleCode);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    });
+    const drRoleAssign = document.getElementById('dr-role-assign-btn');
+    if (drRoleAssign) drRoleAssign.onclick = async () => {
+      const uk = document.getElementById('dr-role-user').value.trim();
+      const roleCode = state.drawer.data.code;
+      if (!uk) return;
+      try {
+        await apiFetch(`/api/users/${encodeURIComponent(uk)}/assign`, { method: 'POST', body: { roleCode } });
+        setFlash(true, `Đã gán ${roleCode} cho ${uk}`);
+        await openRoleDrawer(roleCode);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    document.querySelectorAll('[data-dr-unassign]').forEach(el => el.onclick = async () => {
+      const [uk, roleCode] = el.dataset.drUnassign.split('|');
+      try {
+        await apiFetch(`/api/users/${encodeURIComponent(uk)}/unassign`, { method: 'POST', body: { roleCode } });
+        await openRoleDrawer(roleCode);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    });
+    const drDelRole = document.getElementById('dr-del-role');
+    if (drDelRole) drDelRole.onclick = async () => {
+      const code = drDelRole.dataset.code;
+      try {
+        await apiFetch(`/api/roles/${encodeURIComponent(code)}`, { method: 'DELETE' });
+        state.drawer = null;
+        setFlash(true, `Đã xóa vai trò ${code}`);
+        await loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    document.querySelectorAll('[data-dr-perm-toggle]').forEach(el => el.onclick = async () => {
+      const [roleCode, permCode, on] = el.dataset.drPermToggle.split('|');
+      try {
+        await apiFetch(`/api/roles/${encodeURIComponent(roleCode)}/${on === '1' ? 'revoke' : 'grant'}`, { method: 'POST', body: { permissionCode: permCode } });
+        await openPermDrawer(permCode);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    });
+    const drDelPerm = document.getElementById('dr-del-perm');
+    if (drDelPerm) drDelPerm.onclick = async () => {
+      const code = drDelPerm.dataset.code;
+      try {
+        await apiFetch(`/api/permissions/${encodeURIComponent(code)}`, { method: 'DELETE' });
+        state.drawer = null;
+        setFlash(true, `Đã xóa quyền ${code}`);
+        await loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    const drUserAssign = document.getElementById('dr-user-assign-btn');
+    if (drUserAssign) drUserAssign.onclick = async () => {
+      const uk = state.drawer.data.userKey;
+      const rc = document.getElementById('dr-user-role').value;
+      try {
+        await apiFetch(`/api/users/${encodeURIComponent(uk)}/assign`, { method: 'POST', body: { roleCode: rc } });
+        await openUserDrawer(uk);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    document.querySelectorAll('[data-dr-user-unassign]').forEach(el => el.onclick = async () => {
+      const [uk, rc] = el.dataset.drUserUnassign.split('|');
+      try {
+        await apiFetch(`/api/users/${encodeURIComponent(uk)}/unassign`, { method: 'POST', body: { roleCode: rc } });
+        await openUserDrawer(uk);
+        loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    });
+
+    const btnCheck = document.getElementById('btn-run-check');
+    if (btnCheck) btnCheck.onclick = async () => {
+      const u = document.getElementById('chk-user').value.trim();
+      const p = document.getElementById('chk-perm').value.trim();
+      if (!u || !p) return;
+      try {
+        state.data.checkResult = await apiFetch(`/api/check?user=${encodeURIComponent(u)}&permission=${encodeURIComponent(p)}`);
+        render();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    const btnAuditRef = document.getElementById('btn-audit-refresh');
+    if (btnAuditRef) btnAuditRef.onclick = () => loadCurrentTab();
+    document.querySelectorAll('[data-switch-org]').forEach(el => el.onclick = () => {
+      state.apiKey = el.dataset.switchOrg;
+      localStorage.setItem('minirbac_apikey', state.apiKey);
+      setFlash(true, 'Đã chuyển sang tổ chức ' + state.apiKey);
+      loadCurrentTab();
+    });
+
+    // Modals Save
+    const saveRole = document.getElementById('m-save-role');
+    if (saveRole) saveRole.onclick = async () => {
+      const code = document.getElementById('m-role-code').value.trim();
+      const name = document.getElementById('m-role-name').value.trim();
+      try { await apiFetch('/api/roles', { method: 'POST', body: { code, name } }); state.modal = null; setFlash(true, 'Đã lưu vai trò ' + code.toUpperCase()); await loadCurrentTab(); }
+      catch (e) { setFlash(false, e.message); }
+    };
+    const savePerm = document.getElementById('m-save-perm');
+    if (savePerm) savePerm.onclick = async () => {
+      const code = document.getElementById('m-perm-code').value.trim();
+      const name = document.getElementById('m-perm-name').value.trim();
+      const module = document.getElementById('m-perm-mod').value.trim();
+      try { await apiFetch('/api/permissions', { method: 'POST', body: { code, name, module } }); state.modal = null; setFlash(true, 'Đã lưu quyền ' + code.toUpperCase()); await loadCurrentTab(); }
+      catch (e) { setFlash(false, e.message); }
+    };
+    const saveAssign = document.getElementById('m-save-assign');
+    if (saveAssign) saveAssign.onclick = async () => {
+      const uk = document.getElementById('m-assign-user').value.trim();
+      const rc = document.getElementById('m-assign-role').value;
+      try { await apiFetch(`/api/users/${encodeURIComponent(uk)}/assign`, { method: 'POST', body: { roleCode: rc } }); state.modal = null; setFlash(true, `Đã gán ${rc} cho ${uk}`); await loadCurrentTab(); }
+      catch (e) { setFlash(false, e.message); }
+    };
+    const saveOrg = document.getElementById('m-save-org');
+    if (saveOrg) saveOrg.onclick = async () => {
+      const name = document.getElementById('m-org-name').value.trim();
+      try {
+        const res = await apiFetch('/api/orgs/register', { method: 'POST', body: { name } });
+        state.modal = null;
+        state.apiKey = res.apiKey;
+        localStorage.setItem('minirbac_apikey', state.apiKey);
+        setFlash(true, `Đã tạo tổ chức "${name}" (${res.apiKey})`);
+        await loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+
+    // SSO Login & Token
+    const ssoLogin = document.getElementById('btn-sso-login');
+    if (ssoLogin) ssoLogin.onclick = async () => {
+      const username = document.getElementById('sso-email').value.trim();
+      const password = document.getElementById('sso-pass').value;
+      try {
+        const body = new URLSearchParams({ grant_type: 'password', client_id: 'fleet-service', client_secret: 'service-secret-demo', username, password, scope: 'openid profile email roles' });
+        const r = await fetch(`${state.ssoAuthority.replace(/\/+$/, '')}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+        const j = await r.json();
+        if (!r.ok || !j.access_token) throw new Error(j.error || 'Đăng nhập SSO thất bại');
+        state.token = j.access_token;
+        localStorage.setItem('minirbac_token', state.token);
+        state.authModal = false;
+        state.whoami = await apiFetch('/api/whoami');
+        setFlash(true, 'Đăng nhập SSO thành công: ' + (state.whoami.email || state.whoami.name));
+        await loadCurrentTab();
+      } catch (e) { setFlash(false, e.message); }
+    };
+    const saveTok = document.getElementById('btn-save-token');
+    if (saveTok) saveTok.onclick = async () => {
+      state.token = document.getElementById('sso-raw-token').value.trim();
+      localStorage.setItem('minirbac_token', state.token);
+      state.authModal = false;
+      try { state.whoami = await apiFetch('/api/whoami'); setFlash(true, 'Đã cập nhật phiên JWT.'); await loadCurrentTab(); }
+      catch (e) { setFlash(false, e.message); }
+    };
+    const logoutBtn = document.getElementById('btn-sso-logout');
+    if (logoutBtn) logoutBtn.onclick = () => {
+      state.token = ''; state.whoami = null; localStorage.removeItem('minirbac_token'); state.authModal = false; render();
+    };
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); state.cmdOpen = !state.cmdOpen; state.cmdQuery = ''; render(); }
+    else if (e.key === 'Escape') { state.cmdOpen = false; state.authModal = false; state.modal = null; state.drawer = null; render(); }
+  });
+
+  loadConfigAndSession();
+})();
+</script>
+</body>
+</html>

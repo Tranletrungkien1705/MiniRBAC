@@ -42,3 +42,16 @@ public sealed class UserRole
     public string UserKey { get; set; } = "";  // sub/email từ MiniSSO
     public string RoleCode { get; set; } = "";
 }
+
+/// <summary>Nhật ký phân quyền và kiểm tra truy cập.</summary>
+public sealed class RbacAuditLog
+{
+    public long Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string Action { get; set; } = "";   // ROLE.CREATE | PERMISSION.CREATE | GRANT | REVOKE | ASSIGN | UNASSIGN | CHECK | ROLE.DELETE | PERMISSION.DELETE
+    public string Actor { get; set; } = "system";
+    public string Target { get; set; } = "";
+    public string? Detail { get; set; }
+    public bool? Allowed { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}

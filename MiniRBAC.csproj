@@ -6,6 +6,11 @@
     <RootNamespace>MiniRBAC</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="MiniRBAC.Tests\**" />
+    <Content Remove="MiniRBAC.Tests\**" />
+    <None Remove="MiniRBAC.Tests\**" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.10" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.10" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
