@@ -190,8 +190,25 @@ tbody tr.clickable:hover { background: #f1f5f9; }
 
 .auth-banner {
   background: linear-gradient(135deg, #1e293b 0%, #334155 100%); color: #fff;
-  border-radius: var(--radius-lg); padding: 20px 24px; margin-bottom: 18px;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  border-radius: var(--radius-lg); padding: 24px 28px; margin-bottom: 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+  box-shadow: var(--shadow-sm);
+}
+.pwd-wrap { position: relative; display: flex; align-items: center; }
+.pwd-wrap input { padding-right: 40px; }
+.pwd-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  border: none; background: transparent; color: var(--text-muted); cursor: pointer;
+  width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center;
+}
+.pwd-toggle:hover { background: var(--brand-soft); color: var(--brand); }
+.auth-err-box {
+  background: var(--err-bg); color: #991b1b; border: 1px solid var(--err-border);
+  border-radius: 8px; padding: 9px 12px; font-size: 12.5px; font-weight: 500; margin-bottom: 12px;
+}
+.auth-hint {
+  font-size: 12px; color: var(--text-muted); background: var(--surface-subtle);
+  border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; margin-top: 12px;
 }
 
 /* Slide-Over Detail Drawer */
@@ -241,11 +258,19 @@ tbody tr.clickable:hover { background: #f1f5f9; }
 .matrix-toggle:hover { border-color: var(--brand); }
 
 @media (max-width: 960px) {
-  .vc-topbar { padding: 0 12px; gap: 10px; }
+  .vc-topbar { padding: 0 12px; gap: 8px; }
   .vc-brand-sub { display: none; }
+  .vc-kbd { display: none; }
+  .vc-top-tabs { min-width: 0; }
   .vc-body { flex-direction: column; }
   .vc-sidebar, .vc-sidebar.collapsed { width: 100%; min-width: 0; height: auto; position: static; }
   .content-body { padding: 14px; }
+}
+@media (max-width: 560px) {
+  .vc-top-btn span { display: none; }
+  .vc-subbar { padding: 9px 14px; }
+  .card { min-width: 0; }
+  .toolbar input, .toolbar select { max-width: 100% !important; }
 }
 </style>
 </head>
@@ -301,16 +326,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
 
   const ALL_ITEMS = MODULES.flatMap(m => m.items.map(it => ({ ...it, modId: m.id, modLabel: m.label })));
 
-  // Đọc token từ query/hash nếu điều hướng từ Portal
-  (function captureUrlToken() {
-    const u = new URL(location.href);
-    const qt = u.searchParams.get('token') || new URLSearchParams(location.hash.replace(/^#/, '')).get('token');
-    if (qt) {
-      localStorage.setItem('minirbac_token', qt);
-      u.searchParams.delete('token');
-      history.replaceState(null, '', u.pathname + u.search);
-    }
-  })();
+  const EYE_ON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 
   const state = {
     tab: 'dashboard',
@@ -319,8 +336,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
     cmdOpen: false,
     cmdQuery: '',
     authModal: false,
+    authForm: { email: '', password: '', showPass: false, loading: false, error: '' },
     ssoAuthority: 'https://minisso.onrender.com',
-    token: localStorage.getItem('minirbac_token') || '',
     apiKey: localStorage.getItem('minirbac_apikey') || 'demo-rbac',
     whoami: null,
     flash: null,
@@ -363,15 +380,22 @@ tbody tr.clickable:hover { background: #f1f5f9; }
 
   async function apiFetch(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
     if (state.apiKey) headers['X-Api-Key'] = state.apiKey;
-    const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const res = await fetch(path, {
+      credentials: 'same-origin',
+      ...opts,
+      headers,
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    });
     const txt = await res.text();
     let json = null;
     try { json = txt ? JSON.parse(txt) : null; } catch { json = { raw: txt }; }
     if (res.status === 401) {
       state.whoami = null;
-      throw new Error('Phiên đăng nhập SSO chưa có hoặc đã hết hạn (401).');
+      state.authForm.error = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+      state.authModal = true;
+      render();
+      throw new Error('Phiên đăng nhập đã hết hạn.');
     }
     if (!res.ok) throw new Error(json?.error || `Lỗi HTTP ${res.status}`);
     return json;
@@ -379,22 +403,25 @@ tbody tr.clickable:hover { background: #f1f5f9; }
 
   async function loadConfigAndSession() {
     try {
-      const cfg = await fetch('/api/auth/config').then(r => r.json());
+      const cfg = await fetch('/api/auth/config', { credentials: 'same-origin' }).then(r => r.json());
       if (cfg?.ssoAuthority) state.ssoAuthority = cfg.ssoAuthority;
     } catch { /* giữ mặc định */ }
-    if (state.token) {
-      try {
-        state.whoami = await apiFetch('/api/whoami');
+    try {
+      const sess = await fetch('/api/auth/session', { credentials: 'same-origin' }).then(r => r.json());
+      if (sess?.authenticated) {
+        state.whoami = sess;
         await loadCurrentTab();
-      } catch {
+      } else {
         state.whoami = null;
       }
+    } catch {
+      state.whoami = null;
     }
     render();
   }
 
   async function loadCurrentTab() {
-    if (!state.token) return;
+    if (!state.whoami) return;
     try {
       const t = state.tab;
       if (t === 'dashboard') {
@@ -521,20 +548,20 @@ tbody tr.clickable:hover { background: #f1f5f9; }
   }
 
   function renderMainContent() {
-    if (!state.token || !state.whoami) {
+    if (!state.whoami) {
       return `
         <div class="auth-banner">
           <div>
-            <h2 style="margin:0 0 4px;color:#fff">Yêu cầu xác thực SSO để quản trị MiniRBAC</h2>
-            <div style="font-size:13px;color:rgba(255,255,255,0.8)">
-              Kết nối tới dịch vụ SSO (<code>${esc(state.ssoAuthority)}</code>) hoặc dán Bearer JWT để tải dữ liệu phân quyền, ma trận và nhật ký.
+            <h2 style="margin:0 0 4px;color:#fff">Quản trị Phân quyền Tập trung (MiniRBAC)</h2>
+            <div style="font-size:13px;color:rgba(255,255,255,0.86)">
+              Đăng nhập bằng Email &amp; Mật khẩu để quản trị vai trò, ma trận quyền ALLOW và nhật ký kiểm toán.
             </div>
           </div>
-          <button class="btn primary" data-act="open-auth">Đăng nhập SSO / Nhập Token</button>
+          <button type="button" class="btn primary" data-act="open-auth">Đăng nhập hệ thống</button>
         </div>
         <div class="card">
           <div class="card-header"><h2 class="card-title">Mô hình kiểm soát truy cập ALLOW</h2><span class="badge primary">Zero-Trust Default Deny</span></div>
-          <p class="muted" style="margin:0 0 12px">MiniRBAC vận hành theo cơ chế ALLOW: mọi hành động chưa được cấp phép qua Vai trò đều bị từ chối. Sử dụng nút <b>Đăng nhập SSO</b> ở góc trên để quản trị vai trò, ma trận quyền và kiểm tra quyền thời gian thực.</p>
+          <p class="muted" style="margin:0 0 12px">MiniRBAC vận hành theo cơ chế ALLOW: mọi hành động chưa được cấp phép qua Vai trò đều bị từ chối. Nhấn <b>Đăng nhập hệ thống</b> để bắt đầu phiên làm việc an toàn.</p>
           <div class="kpi-grid">
             <div class="kpi"><div class="kpi-label">API Kiểm tra tập trung</div><div class="kpi-val mono" style="font-size:15px">GET /api/check</div><div class="kpi-sub">Trả về allowed: true / false</div></div>
             <div class="kpi"><div class="kpi-label">Quyền hiệu lực</div><div class="kpi-val mono" style="font-size:15px">GET /api/users/{key}/permissions</div><div class="kpi-sub">Tổng hợp từ mọi Role đã gán</div></div>
@@ -856,26 +883,44 @@ tbody tr.clickable:hover { background: #f1f5f9; }
       </div></div>`;
     }
     if (state.authModal) {
-      return `<div class="modal-bg" id="modal-bg"><div class="modal">
-        <div class="modal-head"><h2>Xác thực SSO MiniRBAC</h2><button class="btn xs gray" data-close-modal>Đóng</button></div>
+      const f = state.authForm;
+      return `<div class="modal-bg" id="modal-bg"><div class="modal" style="width:min(440px,100%)">
+        <div class="modal-head"><h2>${state.whoami ? 'Thông tin Phiên đăng nhập' : 'Đăng nhập MiniRBAC'}</h2><button type="button" class="btn xs gray" data-close-modal>Đóng</button></div>
         <div class="modal-body">
-          <div style="margin-bottom:14px">
-            <div style="font-weight:700;margin-bottom:6px">Cách 1: Đăng nhập qua SSO (${esc(state.ssoAuthority)})</div>
-            <div class="form-grid">
-              <div><label>Email tài khoản</label><input id="sso-email" value="admin@minisso.dev" placeholder="admin@minisso.dev"></div>
-              <div><label>Mật khẩu</label><input id="sso-pass" type="password" value="Admin@123" placeholder="••••••••"></div>
+          ${state.whoami ? `
+            <div style="padding:12px 14px;border:1px solid var(--ok-border);background:var(--ok-bg);border-radius:10px;margin-bottom:14px">
+              <div style="font-size:12px;color:#065f46;font-weight:700;text-transform:uppercase">Đang đăng nhập</div>
+              <div style="font-size:15px;font-weight:800;margin-top:4px">${esc(state.whoami.name || state.whoami.email)}</div>
+              <div class="mono muted" style="margin-top:2px">${esc(state.whoami.email || '')}</div>
+              <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+                ${(state.whoami.roles || []).map(r => `<span class="badge success">${esc(r)}</span>`).join('')}
+              </div>
             </div>
-            <button class="btn primary sm" id="btn-sso-login" style="margin-top:10px">Đăng nhập & Lấy JWT</button>
-          </div>
-          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
-          <div>
-            <div style="font-weight:700;margin-bottom:6px">Cách 2: Dán Bearer JWT thủ công</div>
-            <textarea id="sso-raw-token" rows="3" class="mono" placeholder="eyJhbGciOiJSUzI1NiIs...">${esc(state.token)}</textarea>
-            <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end">
-              ${state.token ? '<button class="btn danger sm" id="btn-sso-logout">Đăng xuất</button>' : ''}
-              <button class="btn sm" id="btn-save-token">Áp dụng Token</button>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="btn gray sm" data-close-modal>Đóng</button>
+              <button type="button" class="btn danger sm" id="btn-sso-logout">Đăng xuất</button>
             </div>
-          </div>
+          ` : `
+            <form id="auth-login-form">
+              ${f.error ? `<div class="auth-err-box" role="alert">${esc(f.error)}</div>` : ''}
+              <div style="margin-bottom:12px">
+                <label for="sso-email">Email đăng nhập *</label>
+                <input id="sso-email" type="email" autocomplete="username" required autofocus value="${esc(f.email)}" placeholder="admin@minisso.dev" ${f.loading ? 'disabled' : ''}>
+              </div>
+              <div style="margin-bottom:14px">
+                <label for="sso-pass">Mật khẩu *</label>
+                <div class="pwd-wrap">
+                  <input id="sso-pass" type="${f.showPass ? 'text' : 'password'}" autocomplete="current-password" required value="${esc(f.password)}" placeholder="Nhập mật khẩu…" ${f.loading ? 'disabled' : ''}>
+                  <button type="button" class="pwd-toggle" id="btn-toggle-pass" aria-label="${f.showPass ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}" title="${f.showPass ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}">${f.showPass ? EYE_OFF : EYE_ON}</button>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px">
+                <button type="button" class="btn gray sm" data-close-modal ${f.loading ? 'disabled' : ''}>Hủy</button>
+                <button type="submit" class="btn primary" id="btn-sso-login" ${f.loading ? 'disabled' : ''}>${f.loading ? 'Đang xác thực…' : 'Đăng nhập'}</button>
+              </div>
+              <div class="auth-hint">Xác thực an toàn qua cookie phiên <code>HttpOnly</code> tại máy chủ.</div>
+            </form>
+          `}
         </div>
       </div></div>`;
     }
@@ -958,9 +1003,12 @@ tbody tr.clickable:hover { background: #f1f5f9; }
             <div class="breadcrumb"><span>MiniRBAC</span><span>›</span><span>${esc(activeMod.label)}</span><span>›</span><strong>${esc(activeItem.label)}</strong></div>
             <div class="subbar-right">
               <div class="topbar-pill"><span class="muted">ApiKey:</span><b class="mono">${esc(state.apiKey)}</b></div>
-              <button type="button" class="btn xs ${state.whoami ? 'ghost' : 'primary'}" data-act="open-auth">
-                ${state.whoami ? `SSO: ${esc(state.whoami.email || state.whoami.name || state.whoami.sub)}` : 'Đăng nhập SSO'}
-              </button>
+              ${state.whoami ? `
+                <button type="button" class="btn xs ghost" data-act="open-auth">${esc(state.whoami.email || state.whoami.name)}</button>
+                <button type="button" class="btn xs danger" id="btn-top-logout">Đăng xuất</button>
+              ` : `
+                <button type="button" class="btn xs primary" data-act="open-auth">Đăng nhập</button>
+              `}
               <a href="/swagger" target="_blank" rel="noreferrer" class="btn xs ghost">Swagger</a>
             </div>
           </div>
@@ -982,7 +1030,11 @@ tbody tr.clickable:hover { background: #f1f5f9; }
       const m = MODULES.find(x => x.id === el.dataset.mod);
       if (m && !m.items.some(i => i.id === state.tab)) navigate(m.items[0].id);
     });
-    document.querySelectorAll('[data-act="open-auth"]').forEach(el => el.onclick = () => { state.authModal = true; render(); });
+    document.querySelectorAll('[data-act="open-auth"]').forEach(el => el.onclick = () => {
+      state.authForm.error = '';
+      state.authModal = true;
+      render();
+    });
     document.querySelectorAll('[data-modal]').forEach(el => el.onclick = () => { state.modal = el.dataset.modal; render(); });
     document.querySelectorAll('[data-close-modal]').forEach(el => el.onclick = () => { state.modal = null; state.authModal = false; render(); });
     document.querySelectorAll('[data-close-drawer]').forEach(el => el.onclick = () => { state.drawer = null; render(); });
@@ -1179,36 +1231,64 @@ tbody tr.clickable:hover { background: #f1f5f9; }
       } catch (e) { setFlash(false, e.message); }
     };
 
-    // SSO Login & Token
-    const ssoLogin = document.getElementById('btn-sso-login');
-    if (ssoLogin) ssoLogin.onclick = async () => {
-      const username = document.getElementById('sso-email').value.trim();
-      const password = document.getElementById('sso-pass').value;
-      try {
-        const body = new URLSearchParams({ grant_type: 'password', client_id: 'fleet-service', client_secret: 'service-secret-demo', username, password, scope: 'openid profile email roles' });
-        const r = await fetch(`${state.ssoAuthority.replace(/\/+$/, '')}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
-        const j = await r.json();
-        if (!r.ok || !j.access_token) throw new Error(j.error || 'Đăng nhập SSO thất bại');
-        state.token = j.access_token;
-        localStorage.setItem('minirbac_token', state.token);
-        state.authModal = false;
-        state.whoami = await apiFetch('/api/whoami');
-        setFlash(true, 'Đăng nhập SSO thành công: ' + (state.whoami.email || state.whoami.name));
-        await loadCurrentTab();
-      } catch (e) { setFlash(false, e.message); }
+    // Email + Password Login & Logout (HttpOnly cookie)
+    const togglePass = document.getElementById('btn-toggle-pass');
+    if (togglePass) togglePass.onclick = () => {
+      state.authForm.email = document.getElementById('sso-email')?.value ?? state.authForm.email;
+      state.authForm.password = document.getElementById('sso-pass')?.value ?? state.authForm.password;
+      state.authForm.showPass = !state.authForm.showPass;
+      render();
     };
-    const saveTok = document.getElementById('btn-save-token');
-    if (saveTok) saveTok.onclick = async () => {
-      state.token = document.getElementById('sso-raw-token').value.trim();
-      localStorage.setItem('minirbac_token', state.token);
+    const loginForm = document.getElementById('auth-login-form');
+    if (loginForm) loginForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const email = (document.getElementById('sso-email')?.value || '').trim();
+      const password = document.getElementById('sso-pass')?.value || '';
+      state.authForm.email = email;
+      state.authForm.password = password;
+      if (!email || !password) {
+        state.authForm.error = 'Vui lòng nhập đầy đủ email và mật khẩu.';
+        render();
+        return;
+      }
+      state.authForm.loading = true;
+      state.authForm.error = '';
+      render();
+      try {
+        const r = await fetch('/api/auth/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        });
+        const j = await r.json().catch(() => null);
+        if (!r.ok) throw new Error(j?.error || 'Email hoặc mật khẩu không đúng.');
+        const sess = await fetch('/api/auth/session', { credentials: 'same-origin' }).then(x => x.json());
+        if (!sess?.authenticated) throw new Error('Không khởi tạo được phiên đăng nhập.');
+        state.whoami = sess;
+        state.authModal = false;
+        state.authForm = { email: '', password: '', showPass: false, loading: false, error: '' };
+        setFlash(true, 'Đăng nhập thành công: ' + (sess.email || sess.name));
+        await loadCurrentTab();
+      } catch (err) {
+        state.authForm.loading = false;
+        state.authForm.error = err?.message || 'Đăng nhập thất bại.';
+        render();
+      }
+    };
+    const doLogout = async () => {
+      try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch {}
+      state.whoami = null;
       state.authModal = false;
-      try { state.whoami = await apiFetch('/api/whoami'); setFlash(true, 'Đã cập nhật phiên JWT.'); await loadCurrentTab(); }
-      catch (e) { setFlash(false, e.message); }
+      state.drawer = null;
+      state.data = { dashboard: null, roles: [], permissions: [], matrix: null, users: [], audits: [], orgs: [], checkResult: null };
+      setFlash(true, 'Đã đăng xuất khỏi hệ thống.');
+      render();
     };
     const logoutBtn = document.getElementById('btn-sso-logout');
-    if (logoutBtn) logoutBtn.onclick = () => {
-      state.token = ''; state.whoami = null; localStorage.removeItem('minirbac_token'); state.authModal = false; render();
-    };
+    if (logoutBtn) logoutBtn.onclick = doLogout;
+    const topLogoutBtn = document.getElementById('btn-top-logout');
+    if (topLogoutBtn) topLogoutBtn.onclick = doLogout;
   }
 
   window.addEventListener('keydown', (e) => {
