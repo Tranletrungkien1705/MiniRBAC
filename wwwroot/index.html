@@ -289,6 +289,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
     building: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/></svg>',
     search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
     external: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>',
+    excel: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M10 9H8"/></svg>',
+    pdf: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
     chevLeft: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>',
     chevRight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>'
   };
@@ -376,6 +378,44 @@ tbody tr.clickable:hover { background: #f1f5f9; }
     state.flash = { ok, text };
     render();
     setTimeout(() => { if (state.flash?.text === text) { state.flash = null; render(); } }, 4500);
+  }
+
+  async function downloadExport(url, fallbackName, openNewTab = false) {
+    try {
+      const headers = {};
+      if (state.apiKey) headers['X-Api-Key'] = state.apiKey;
+      const res = await fetch(url, { credentials: 'same-origin', headers });
+      if (res.status === 401) {
+        state.whoami = null;
+        state.authForm.error = 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+        state.authModal = true;
+        render();
+        return;
+      }
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        let msg = `Lỗi xuất tệp (${res.status})`;
+        try { msg = JSON.parse(txt)?.error || msg; } catch {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      if (openNewTab) {
+        const win = window.open(blobUrl, '_blank', 'noopener');
+        if (!win) {
+          const a = document.createElement('a'); a.href = blobUrl; a.download = fallbackName; document.body.appendChild(a); a.click(); a.remove();
+        }
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      } else {
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = fallbackName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      }
+    } catch (e) { setFlash(false, e.message); }
   }
 
   async function apiFetch(path, opts = {}) {
@@ -578,6 +618,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
         <div class="toolbar">
           <div><h1>Tổng quan Phân quyền & Bảo mật</h1><div class="muted">Giám sát vai trò, ma trận quyền và nhật ký kiểm tra truy cập theo tổ chức.</div></div>
           <div class="sp"></div>
+          <button type="button" class="btn ghost sm" data-export-excel>${ICONS.excel}<span>Xuất Excel (.xlsx)</span></button>
+          <button type="button" class="btn ghost sm" data-export-pdf>${ICONS.pdf}<span>In / Tải PDF</span></button>
           <button class="btn ghost sm" data-nav="matrix">Mở Ma trận Quyền</button>
           <button class="btn sm" data-nav="checker">Kiểm tra Quyền</button>
         </div>
@@ -610,6 +652,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
           <div><h1>Danh mục Vai trò</h1><div class="muted">Nhấp vào một dòng để xem quyền đã cấp, người dùng đang giữ và thao tác trực tiếp.</div></div>
           <div class="sp"></div>
           <input style="max-width:240px" placeholder="Lọc mã hoặc tên vai trò…" value="${esc(state.filters.roleQ)}" data-filter="roleQ">
+          <button type="button" class="btn ghost sm" data-export-excel>${ICONS.excel}<span>Xuất Excel (.xlsx)</span></button>
+          <button type="button" class="btn ghost sm" data-export-pdf>${ICONS.pdf}<span>In / Tải PDF</span></button>
           <button class="btn" data-modal="new-role">+ Tạo Vai trò</button>
         </div>
         <div class="card" style="padding:0"><div class="table-wrap"><table>
@@ -657,6 +701,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
           <div><h1>Ma trận Vai trò × Quyền</h1><div class="muted">Nhấp trực tiếp vào ô để Grant / Revoke quyền cho từng vai trò tức thời.</div></div>
           <div class="sp"></div>
           <select style="max-width:180px" data-filter="matrixModule"><option value="">— Mọi phân hệ —</option>${mods.map(x => `<option value="${esc(x)}" ${state.filters.matrixModule === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+          <button type="button" class="btn ghost sm" data-export-excel>${ICONS.excel}<span>Xuất Excel (.xlsx)</span></button>
+          <button type="button" class="btn ghost sm" data-export-pdf>${ICONS.pdf}<span>In / Tải PDF</span></button>
           <button class="btn ghost sm" data-modal="new-perm">+ Thêm Quyền</button>
         </div>
         <div class="card" style="padding:0"><div class="table-wrap"><table>
@@ -680,6 +726,8 @@ tbody tr.clickable:hover { background: #f1f5f9; }
           <div><h1>Người dùng & Vai trò được gán</h1><div class="muted">Nhấp vào người dùng để gán/gỡ vai trò và xem quyền hiệu lực.</div></div>
           <div class="sp"></div>
           <input style="max-width:240px" placeholder="Tìm email / userKey…" value="${esc(state.filters.userQ)}" data-filter="userQ">
+          <button type="button" class="btn ghost sm" data-export-excel>${ICONS.excel}<span>Xuất Excel (.xlsx)</span></button>
+          <button type="button" class="btn ghost sm" data-export-pdf>${ICONS.pdf}<span>In / Tải PDF</span></button>
           <button class="btn" data-modal="assign-user">+ Gán vai trò</button>
         </div>
         <div class="card" style="padding:0"><div class="table-wrap"><table>
@@ -1074,6 +1122,13 @@ tbody tr.clickable:hover { background: #f1f5f9; }
     document.querySelectorAll('[data-role-row]').forEach(el => el.onclick = () => openRoleDrawer(el.dataset.roleRow));
     document.querySelectorAll('[data-perm-row]').forEach(el => el.onclick = () => openPermDrawer(el.dataset.permRow));
     document.querySelectorAll('[data-user-row]').forEach(el => el.onclick = () => openUserDrawer(el.dataset.userRow));
+
+    document.querySelectorAll('[data-export-excel]').forEach(el => el.onclick = () => {
+      downloadExport('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx', false);
+    });
+    document.querySelectorAll('[data-export-pdf]').forEach(el => el.onclick = () => {
+      downloadExport('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf', true);
+    });
     document.querySelectorAll('[data-audit-idx]').forEach(el => el.onclick = () => {
       const src = el.dataset.auditSrc === 'dash' ? (state.data.dashboard?.recentAudits || []) : (state.data.audits || []);
       const item = src[Number(el.dataset.auditIdx)];

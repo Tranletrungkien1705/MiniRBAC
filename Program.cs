@@ -7,8 +7,10 @@ using Microsoft.IdentityModel.Tokens;
 using MiniRBAC.Data;
 using MiniRBAC.Models;
 using MiniRBAC.Services;
+using QuestPDF.Infrastructure;
 using Serilog;
 
+QuestPDF.Settings.License = LicenseType.Community;
 JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 FleetObs.ConfigureLogger("minirbac");
@@ -26,6 +28,7 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 });
 builder.Services.AddScoped<ITenantContext, TenantContext>();
 builder.Services.AddScoped<IRbacService, RbacService>();
+builder.Services.AddScoped<IRbacExportService, RbacExportService>();
 
 var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso.onrender.com";
 var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? "service-secret-demo";
@@ -273,6 +276,19 @@ app.MapGet("/api/check", async (string user, string permission, ClaimsPrincipal 
 
 app.MapGet("/api/audit-logs", async (string? action, string? q, int? limit, IRbacService svc) =>
     Results.Ok(await svc.ListAuditLogsAsync(action, q, limit ?? 100))).RequireAuthorization();
+
+// ===== Xuất Excel (.xlsx) & Báo cáo Kiểm toán RBAC PDF =====
+app.MapGet("/api/v1/export/rbac.xlsx", async (IRbacExportService exp, CancellationToken ct) =>
+{
+    var file = await exp.ExportRbacExcelAsync(ct);
+    return Results.File(file.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file.FileName);
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/export/rbac-matrix.pdf", async (IRbacExportService exp, CancellationToken ct) =>
+{
+    var file = await exp.ExportRbacMatrixPdfAsync(ct);
+    return Results.File(file.Content, "application/pdf", file.FileName);
+}).RequireAuthorization();
 
 app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
 {
