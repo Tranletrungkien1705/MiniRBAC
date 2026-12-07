@@ -303,7 +303,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         if (!string.IsNullOrWhiteSpace(q))
         {
             var pat = $"%{q.Trim()}%";
-            query = query.Where(x => EF.Functions.Like(x.Target, pat) || EF.Functions.Like(x.Actor, pat) || (x.Detail != null && EF.Functions.Like(x.Detail, pat)));
+            query = db.Database.IsNpgsql()
+                ? query.Where(x => EF.Functions.ILike(x.Target, pat) || EF.Functions.ILike(x.Actor, pat) || (x.Detail != null && EF.Functions.ILike(x.Detail, pat)))
+                : query.Where(x => EF.Functions.Like(x.Target, pat) || EF.Functions.Like(x.Actor, pat) || (x.Detail != null && EF.Functions.Like(x.Detail, pat)));
         }
         var items = await query.OrderByDescending(x => x.Id).Take(Math.Clamp(limit, 1, 200))
             .Select(x => new { x.Id, x.Action, x.Actor, x.Target, x.Detail, x.Allowed, x.CreatedAt })
