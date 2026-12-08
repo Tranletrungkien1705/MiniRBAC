@@ -8,6 +8,9 @@ using MiniRBAC.Data;
 using MiniRBAC.Models;
 using MiniRBAC.Services;
 using Serilog;
+using VinaCore.Core;
+using VinaCore.Core.Copilot;
+using VinaCore.Core.Data;
 
 JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
@@ -17,10 +20,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog();
 builder.WebHost.UseUrls($"http://0.0.0.0:{Environment.GetEnvironmentVariable("PORT") ?? "8080"}");
 
-var conn = Environment.GetEnvironmentVariable("CONNECTION_STRING")
-    ?? builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=minirbac.db";
-builder.Services.AddDbContext<AppDbContext>(o =>
+static string ResolveConn(IConfiguration cfg) =>
+    cfg["CONNECTION_STRING"]
+    ?? cfg.GetConnectionString("DefaultConnection") ?? "Data Source=minirbac.db";
+
+builder.Services.AddDbContext<AppDbContext>((sp, o) =>
 {
+    var conn = ResolveConn(sp.GetRequiredService<IConfiguration>());
     if (DbUtil.IsPostgres(conn)) o.UseNpgsql(DbUtil.ToNpgsql(conn));
     else o.UseSqlite(conn);
 });
@@ -68,25 +74,51 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     o.KnownProxies.Clear();
 });
 builder.Services.AddFleetObs();
+builder.Services.AddVinaCorePlatform(opts =>
+{
+    opts.ConnectionString = ResolveConn(builder.Configuration);
+    opts.SystemCode = "MiniRBAC";
+    opts.Persona = new VinaCopilotPersona(
+        BotName: "RbacGuardCopilot",
+        SystemCode: "MiniRBAC",
+        RoleTitle: "Security Officer · Kiểm toán · Admin",
+        WelcomeMessage: "Xin chào! Tôi là RbacGuardCopilot — hỗ trợ tra cứu quyền hiệu lực theo phân cấp, quét xung đột SoD, kiểm tra phiên Break-Glass và tạo phiếu yêu cầu JIT (qua Thẻ Xác Nhận).",
+        SuggestedPrompts:
+        [
+            "Tra cứu quyền hiệu lực của binh.tran@vinacore.vn",
+            "Quét xung đột phân tách nhiệm vụ SoD toàn hệ thống",
+            "Danh sách phiên khẩn cấp Break-Glass hiện tại",
+            "Tạo phiếu yêu cầu JIT cấp vai trò SERVICE_MGR cho khanh.bui@vinacore.vn trong 24 giờ"
+        ],
+        SystemInstruction: "Luôn ghi nhật ký Audit Hash-Chain, kiểm tra SoD và bắt buộc Thẻ Xác Nhận trước khi tạo phiếu JIT.");
+    opts.ResolveActor = http =>
+    {
+        var actor = VinaCopilotEndpoints.DefaultResolveActor(http, null);
+        var claimTenant = http.User.FindFirst("tenant")?.Value;
+        var resolvedTenant = Guid.TryParse(claimTenant, out var ctid) && ctid != Guid.Empty
+            ? ctid
+            : http.RequestServices.GetService<ITenantContext>()?.OrgId ?? TenantContext.DefaultOrgId;
+        return string.IsNullOrWhiteSpace(actor.TenantId)
+            ? actor with { TenantId = resolvedTenant.ToString() }
+            : actor;
+    };
+});
+builder.Services.AddSingleton<IVinaCopilotTool, CheckUserEffectivePermissionsTool>();
+builder.Services.AddSingleton<IVinaCopilotTool, ScanSodConflictsTool>();
+builder.Services.AddSingleton<IVinaCopilotTool, ListActiveBreakGlassSessionsTool>();
+builder.Services.AddSingleton<IVinaCopilotTool, CreateJitAccessRequestDraftTool>();
 
 var app = builder.Build();
+app.Services.GetRequiredService<VinaCoreOptions>().ConnectionString = ResolveConn(app.Configuration);
 app.UseForwardedHeaders();
 
-// Non-blocking background DB seeding so /healthz responds 200 OK immediately on cold start
-_ = Task.Run(async () =>
+// Non-blocking background DB seeding per host instance so /healthz responds 200 OK immediately on cold start
+var seedCoordinator = app.Services.GetRequiredService<VinaSeedCoordinator>();
+seedCoordinator.StartBackgroundSeed(async _ =>
 {
-    try
-    {
-        using var scope = app.Services.CreateScope();
-        await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
-        SeederState.MarkReady();
-    }
-    catch (Exception ex)
-    {
-        Log.Error(ex, "Background seeding failed");
-        SeederState.MarkFailed(ex);
-    }
-});
+    using var scope = app.Services.CreateScope();
+    await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+}, app.Logger, maxRetries: 3, appStopping: app.Lifetime.ApplicationStopping);
 
 app.UseFleetObs();
 FleetObs.ReportLicense(ssoAuthority, "minirbac");
@@ -97,7 +129,7 @@ static string ActorOf(ClaimsPrincipal u) =>
     u.FindFirst("email")?.Value ?? u.Identity?.Name ?? u.FindFirst("sub")?.Value ?? "admin";
 
 // Instant liveness probe — never blocked by DB seeding
-app.MapGet("/healthz", () => Results.Ok(new { status = "ok", seeded = SeederState.IsSeeded })).AllowAnonymous();
+app.MapGet("/healthz", (VinaSeedCoordinator sc) => Results.Ok(new { status = "ok", seeded = sc.State == VinaSeedState.Ready })).AllowAnonymous();
 
 // Wait for initial DB seed on API routes (never blocks /healthz or static SPA files)
 app.Use(async (ctx, next) =>
@@ -107,7 +139,7 @@ app.Use(async (ctx, next) =>
         !ctx.Request.Path.StartsWithSegments("/api/auth/login") &&
         !ctx.Request.Path.StartsWithSegments("/api/auth/logout"))
     {
-        await SeederState.WaitAsync(ctx.RequestAborted);
+        await ctx.RequestServices.GetRequiredService<VinaSeedCoordinator>().WaitForCurrentSeedAsync(ctx.RequestAborted);
     }
     await next();
 });
@@ -621,6 +653,8 @@ app.MapPost("/api/import/userroles", async (List<ImportUserRoleDto> rows, Claims
     }
     return Results.Ok(new { assigned = n, total = rows.Count });
 }).RequireAuthorization();
+
+app.UseVinaCorePlatform();
 
 // React Router BrowserRouter fallback (never shadows /api/*)
 app.MapFallbackToFile("index.html");

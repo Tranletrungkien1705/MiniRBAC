@@ -44,7 +44,8 @@ public sealed class MiniRbacWebFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        Environment.SetEnvironmentVariable("CONNECTION_STRING", $"Data Source={_dbPath}");
+        builder.UseSetting("CONNECTION_STRING", $"Data Source={_dbPath}");
+        builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={_dbPath}");
         builder.ConfigureServices(services =>
         {
             services.AddAuthentication(o =>

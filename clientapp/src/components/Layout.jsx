@@ -37,6 +37,7 @@ export function Layout({
   orgs,
   currentOrgId,
   onSwitchOrg,
+  onOpenPrivacy,
   onLogout,
   onNotify,
   pageTitle,
@@ -166,6 +167,9 @@ export function Layout({
               onClick={() => handleExport('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}
             >
               In / Tải PDF
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onOpenPrivacy}>
+              NĐ 13/2023
             </button>
             <span className="badge badge-slate">
               {session?.email || session?.name || 'Admin'}

@@ -1,15 +1,19 @@
 using Microsoft.EntityFrameworkCore;
 using MiniRBAC.Data;
+using VinaCore.Core.Data;
 
 namespace MiniRBAC.Services;
 
 /// <summary>Background worker tự động thu hồi quyền Just-In-Time (JIT) khi hết hạn.</summary>
-public sealed class JitExpirationWorker(IServiceScopeFactory scopeFactory, ILogger<JitExpirationWorker> log) : BackgroundService
+public sealed class JitExpirationWorker(
+    IServiceScopeFactory scopeFactory,
+    VinaSeedCoordinator seedCoordinator,
+    ILogger<JitExpirationWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Chờ Seeder hoàn tất trước khi quét định kỳ
-        try { await SeederState.WaitAsync(stoppingToken); }
+        // Chờ Seeder của host hiện tại hoàn tất trước khi quét định kỳ
+        try { await seedCoordinator.WaitForCurrentSeedAsync(stoppingToken); }
         catch (OperationCanceledException) { return; }
 
         while (!stoppingToken.IsCancellationRequested)
