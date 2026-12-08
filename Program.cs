@@ -7,10 +7,8 @@ using Microsoft.IdentityModel.Tokens;
 using MiniRBAC.Data;
 using MiniRBAC.Models;
 using MiniRBAC.Services;
-using QuestPDF.Infrastructure;
 using Serilog;
 
-QuestPDF.Settings.License = LicenseType.Community;
 JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 FleetObs.ConfigureLogger("minirbac");
@@ -29,6 +27,7 @@ builder.Services.AddDbContext<AppDbContext>(o =>
 builder.Services.AddScoped<ITenantContext, TenantContext>();
 builder.Services.AddScoped<IRbacService, RbacService>();
 builder.Services.AddScoped<IRbacExportService, RbacExportService>();
+builder.Services.AddHostedService<JitExpirationWorker>();
 
 var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso.onrender.com";
 var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? "service-secret-demo";
@@ -39,8 +38,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     o.RequireHttpsMetadata = ssoAuthority.StartsWith("https");
     o.TokenValidationParameters = new TokenValidationParameters
     {
-        ValidateIssuer = true, ValidIssuer = ssoAuthority,
-        ValidateAudience = false, ValidateLifetime = true, NameClaimType = "name", RoleClaimType = "role"
+        ValidateIssuer = true,
+        ValidIssuer = ssoAuthority,
+        ValidateAudience = false,
+        ValidateLifetime = true,
+        NameClaimType = "name",
+        RoleClaimType = "role"
     };
     o.Events = new JwtBearerEvents
     {
@@ -68,8 +71,22 @@ builder.Services.AddFleetObs();
 
 var app = builder.Build();
 app.UseForwardedHeaders();
-using (var scope = app.Services.CreateScope())
-    await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+
+// Non-blocking background DB seeding so /healthz responds 200 OK immediately on cold start
+_ = Task.Run(async () =>
+{
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+        SeederState.MarkReady();
+    }
+    catch (Exception ex)
+    {
+        Log.Error(ex, "Background seeding failed");
+        SeederState.MarkFailed(ex);
+    }
+});
 
 app.UseFleetObs();
 FleetObs.ReportLicense(ssoAuthority, "minirbac");
@@ -79,7 +96,57 @@ app.UseAuthorization();
 static string ActorOf(ClaimsPrincipal u) =>
     u.FindFirst("email")?.Value ?? u.Identity?.Name ?? u.FindFirst("sub")?.Value ?? "admin";
 
-app.MapGet("/api/auth/config", () => Results.Ok(new { app = "minirbac", ssoAuthority }));
+// Instant liveness probe — never blocked by DB seeding
+app.MapGet("/healthz", () => Results.Ok(new { status = "ok", seeded = SeederState.IsSeeded })).AllowAnonymous();
+
+// Wait for initial DB seed on API routes (never blocks /healthz or static SPA files)
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api") &&
+        !ctx.Request.Path.StartsWithSegments("/api/auth/config") &&
+        !ctx.Request.Path.StartsWithSegments("/api/auth/login") &&
+        !ctx.Request.Path.StartsWithSegments("/api/auth/logout"))
+    {
+        await SeederState.WaitAsync(ctx.RequestAborted);
+    }
+    await next();
+});
+
+// Tenant resolution via X-Api-Key (machine clients) or authenticated org_id cookie
+app.Use(async (ctx, next) =>
+{
+    var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
+    var orgIdCookie = ctx.Request.Cookies["vc_org_id"];
+    var legacyOrgKey = ctx.Request.Cookies[TenantContext.CookieName];
+
+    if (!string.IsNullOrWhiteSpace(key) || !string.IsNullOrWhiteSpace(orgIdCookie) || !string.IsNullOrWhiteSpace(legacyOrgKey))
+    {
+        using var lookup = app.Services.CreateScope();
+        var ldb = lookup.ServiceProvider.GetRequiredService<AppDbContext>();
+        Org? org = null;
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            var hash = SecurityUtil.Sha256Hex(key);
+            org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKeyHash == hash || o.ApiKey == key);
+        }
+        else if (ctx.User.Identity?.IsAuthenticated == true && Guid.TryParse(orgIdCookie, out var parsedOrgId))
+        {
+            org = await ldb.Orgs.FirstOrDefaultAsync(o => o.Id == parsedOrgId);
+        }
+        else if (!string.IsNullOrWhiteSpace(legacyOrgKey))
+        {
+            org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == legacyOrgKey);
+        }
+        if (org != null) ctx.RequestServices.GetRequiredService<ITenantContext>().OrgId = org.Id;
+    }
+    await next();
+});
+
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+// ===== Auth & Session =====
+app.MapGet("/api/auth/config", () => Results.Ok(new { app = "minirbac", ssoAuthority })).AllowAnonymous();
 
 app.MapPost("/api/auth/login", async (LoginDto dto, HttpContext ctx, IHttpClientFactory hf) =>
 {
@@ -191,30 +258,14 @@ app.MapGet("/api/auth/session", (ClaimsPrincipal u) =>
 app.MapGet("/api/whoami", (ClaimsPrincipal u) => Results.Ok(new
 {
     app = "minirbac",
-    sub = u.FindFirst("sub")?.Value, name = u.Identity?.Name ?? u.FindFirst("name")?.Value,
-    email = u.FindFirst("email")?.Value, tenant = u.FindFirst("tenant")?.Value,
+    sub = u.FindFirst("sub")?.Value,
+    name = u.Identity?.Name ?? u.FindFirst("name")?.Value,
+    email = u.FindFirst("email")?.Value,
+    tenant = u.FindFirst("tenant")?.Value,
     roles = u.FindAll("role").Select(c => c.Value)
 })).RequireAuthorization();
 
-app.Use(async (ctx, next) =>
-{
-    var key = ctx.Request.Headers["X-Api-Key"].FirstOrDefault();
-    if (string.IsNullOrWhiteSpace(key)) ctx.Request.Cookies.TryGetValue(TenantContext.CookieName, out key);
-    if (!string.IsNullOrWhiteSpace(key))
-    {
-        using var lookup = app.Services.CreateScope();
-        var ldb = lookup.ServiceProvider.GetRequiredService<AppDbContext>();
-        var org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKey == key);
-        if (org != null) ctx.RequestServices.GetRequiredService<ITenantContext>().OrgId = org.Id;
-    }
-    await next();
-});
-
-app.UseDefaultFiles();
-app.UseStaticFiles();
-app.MapGet("/healthz", () => "ok");
-
-// ===== RBAC (Sys_Access): dashboard / role / permission / matrix / grant / assign / check / audit =====
+// ===== Dashboard & Core RBAC (Compatible + Extended) =====
 app.MapGet("/api/dashboard", async (IRbacService svc) => Results.Ok(await svc.DashboardAsync())).RequireAuthorization();
 
 app.MapPost("/api/roles", async (CodeNameDto d, ClaimsPrincipal u, IRbacService svc) =>
@@ -256,7 +307,7 @@ app.MapPost("/api/roles/{roleCode}/revoke", async (string roleCode, GrantDto d, 
 app.MapGet("/api/users", async (IRbacService svc) => Results.Ok(await svc.ListUsersAsync())).RequireAuthorization();
 app.MapPost("/api/users/{userKey}/assign", async (string userKey, AssignDto d, ClaimsPrincipal u, IRbacService svc) =>
 {
-    var r = await svc.AssignAsync(userKey, d.RoleCode, ActorOf(u));
+    var r = await svc.AssignWithScopeAsync(userKey, d, ActorOf(u));
     return r is null ? Results.NotFound(new { error = "Role không tồn tại." }) : Results.Ok(r);
 }).RequireAuthorization();
 app.MapPost("/api/users/{userKey}/unassign", async (string userKey, AssignDto d, ClaimsPrincipal u, IRbacService svc) =>
@@ -268,16 +319,21 @@ app.MapPost("/api/users/{userKey}/unassign", async (string userKey, AssignDto d,
 app.MapGet("/api/users/{userKey}/permissions", async (string userKey, IRbacService svc) =>
     Results.Ok(await svc.EffectiveAsync(userKey))).RequireAuthorization();
 
-// Check quyền — các app fleet gọi để phân quyền tập trung.
+// Policy Evaluator (GET backward-compatible + POST interactive context evaluator)
 app.MapGet("/api/check", async (string user, string permission, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(user) || string.IsNullOrWhiteSpace(permission)
         ? Results.BadRequest(new { error = "Cần user và permission." })
         : Results.Ok(await svc.CheckAsync(user, permission, ActorOf(u)))).RequireAuthorization();
 
+app.MapPost("/api/check", async (PolicyCheckRequest req, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(req.UserKey) || string.IsNullOrWhiteSpace(req.PermissionCode)
+        ? Results.BadRequest(new { error = "Cần userKey và permissionCode." })
+        : Results.Ok(await svc.EvaluatePolicyAsync(req, ActorOf(u)))).RequireAuthorization();
+
 app.MapGet("/api/audit-logs", async (string? action, string? q, int? limit, IRbacService svc) =>
     Results.Ok(await svc.ListAuditLogsAsync(action, q, limit ?? 100))).RequireAuthorization();
 
-// ===== Xuất Excel (.xlsx) & Báo cáo Kiểm toán RBAC PDF =====
+// ===== Export Excel (.xlsx) & PDF (.pdf) =====
 app.MapGet("/api/v1/export/rbac.xlsx", async (IRbacExportService exp, CancellationToken ct) =>
 {
     var file = await exp.ExportRbacExcelAsync(ct);
@@ -290,14 +346,218 @@ app.MapGet("/api/v1/export/rbac-matrix.pdf", async (IRbacExportService exp, Canc
     return Results.File(file.Content, "application/pdf", file.FileName);
 }).RequireAuthorization();
 
-app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
+// ===== Master Data v1 APIs (Search + Pagination 15/25/50 + Full CRUD) =====
+app.MapGet("/api/v1/roles", async (string? q, string? risk, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListRolesPagedAsync(q, risk, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/roles", async (RoleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
 {
-    var orgs = await db.Orgs.OrderBy(o => o.CreatedAt)
-        .Select(o => new { o.Id, o.Name, o.ApiKey, o.CreatedAt, current = o.Id == tc.OrgId }).ToListAsync();
-    return Results.Ok(new { currentOrgId = tc.OrgId, items = orgs });
+    if (string.IsNullOrWhiteSpace(dto.Code)) return Results.BadRequest(new { error = "Cần mã vai trò." });
+    try { return Results.Ok(await svc.UpsertRoleAsync(dto, ActorOf(u))); }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPut("/api/v1/roles/{code}", async (string code, RoleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.UpsertRoleAsync(dto with { Code = code }, ActorOf(u))); }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapDelete("/api/v1/roles/{code}", async (string code, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.DeleteRoleAsync(code, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy vai trò." }) : Results.Ok(r);
 }).RequireAuthorization();
 
-// Import hàng loạt Role thật từ Sys_Group + gán UserRole thật cho user có FlagSysAdmin/FlagSysViewer
+app.MapGet("/api/v1/permissions", async (string? q, string? module, string? dataClass, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListPermissionsPagedAsync(q, module, dataClass, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/permissions", async (PermissionUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.Code) ? Results.BadRequest(new { error = "Cần mã quyền." }) : Results.Ok(await svc.UpsertPermissionAsync(dto, ActorOf(u)))).RequireAuthorization();
+app.MapPut("/api/v1/permissions/{code}", async (string code, PermissionUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    Results.Ok(await svc.UpsertPermissionAsync(dto with { Code = code }, ActorOf(u)))).RequireAuthorization();
+app.MapDelete("/api/v1/permissions/{code}", async (string code, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.DeletePermissionAsync(code, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy quyền." }) : Results.Ok(r);
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/scopes", async (string? q, string? unitType, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListScopesAsync(q, unitType, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/scopes", async (ScopeUnitUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.UnitCode) ? Results.BadRequest(new { error = "Cần mã đơn vị." }) : Results.Ok(await svc.UpsertScopeAsync(dto, ActorOf(u)))).RequireAuthorization();
+app.MapPut("/api/v1/scopes/{unitCode}", async (string unitCode, ScopeUnitUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    Results.Ok(await svc.UpsertScopeAsync(dto with { UnitCode = unitCode }, ActorOf(u)))).RequireAuthorization();
+app.MapDelete("/api/v1/scopes/{unitCode}", async (string unitCode, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.DeleteScopeAsync(unitCode, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy đơn vị." }) : Results.Ok(r);
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/users-directory", async (string? q, string? status, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListDirectoryUsersAsync(q, status, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/users-directory", async (IdentityUserUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.UserKey) ? Results.BadRequest(new { error = "Cần UserKey (email/sub)." }) : Results.Ok(await svc.UpsertDirectoryUserAsync(dto, ActorOf(u)))).RequireAuthorization();
+app.MapPut("/api/v1/users-directory/{userKey}", async (string userKey, IdentityUserUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    Results.Ok(await svc.UpsertDirectoryUserAsync(dto with { UserKey = userKey }, ActorOf(u)))).RequireAuthorization();
+app.MapDelete("/api/v1/users-directory/{userKey}", async (string userKey, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.DeleteDirectoryUserAsync(userKey, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy nhân sự." }) : Results.Ok(r);
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/assignments", async (string? q, string? roleCode, string? status, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAssignmentsPagedAsync(q, roleCode, status, page, pageSize))).RequireAuthorization();
+
+app.MapGet("/api/v1/sod-rules", async (string? q, string? severity, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListSodRulesAsync(q, severity, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/sod-rules", async (SodRuleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.RuleCode) ? Results.BadRequest(new { error = "Cần mã quy tắc SoD." }) : Results.Ok(await svc.UpsertSodRuleAsync(dto, ActorOf(u)))).RequireAuthorization();
+app.MapPut("/api/v1/sod-rules/{ruleCode}", async (string ruleCode, SodRuleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    Results.Ok(await svc.UpsertSodRuleAsync(dto with { RuleCode = ruleCode }, ActorOf(u)))).RequireAuthorization();
+app.MapDelete("/api/v1/sod-rules/{ruleCode}", async (string ruleCode, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.DeleteSodRuleAsync(ruleCode, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy quy tắc SoD." }) : Results.Ok(r);
+}).RequireAuthorization();
+app.MapGet("/api/v1/sod-violations/scan", async (IRbacService svc) => Results.Ok(await svc.ScanSodViolationsAsync())).RequireAuthorization();
+
+app.MapGet("/api/v1/abac-policies", async (string? q, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAbacPoliciesAsync(q, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/abac-policies", async (AbacPolicyUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.PolicyCode) ? Results.BadRequest(new { error = "Cần PolicyCode." }) : Results.Ok(await svc.UpsertAbacPolicyAsync(dto, ActorOf(u)))).RequireAuthorization();
+app.MapPut("/api/v1/abac-policies/{policyCode}", async (string policyCode, AbacPolicyUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    Results.Ok(await svc.UpsertAbacPolicyAsync(dto with { PolicyCode = policyCode }, ActorOf(u)))).RequireAuthorization();
+app.MapDelete("/api/v1/abac-policies/{policyCode}", async (string policyCode, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.DeleteAbacPolicyAsync(policyCode, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy chính sách ABAC." }) : Results.Ok(r);
+}).RequireAuthorization();
+
+// ===== Access Requests & JIT Approval Workflow =====
+app.MapGet("/api/v1/access-requests", async (string? status, string? q, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAccessRequestsAsync(status, q, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/access-requests", async (AccessRequestCreateDto dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.CreateAccessRequestAsync(dto, ActorOf(u))); }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/access-requests/{id:long}/action", async (long id, AccessRequestActionDto dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.AdvanceAccessRequestAsync(id, dto, ActorOf(u))); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is InvalidOperationException or ArgumentException) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+
+// ===== Quarterly Access Recertification =====
+app.MapGet("/api/v1/reviews/campaigns", async (IRbacService svc) => Results.Ok(await svc.ListReviewCampaignsAsync())).RequireAuthorization();
+app.MapGet("/api/v1/reviews/campaigns/{id:long}", async (long id, IRbacService svc) =>
+{
+    var c = await svc.GetReviewCampaignDetailAsync(id);
+    return c is null ? Results.NotFound(new { error = "Không tìm thấy chiến dịch." }) : Results.Ok(c);
+}).RequireAuthorization();
+app.MapPost("/api/v1/reviews/campaigns", async (ReviewCampaignCreateDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.Name) ? Results.BadRequest(new { error = "Cần tên chiến dịch." }) : Results.Ok(await svc.CreateReviewCampaignAsync(dto, ActorOf(u)))).RequireAuthorization();
+app.MapPost("/api/v1/reviews/campaigns/{id:long}/decide", async (long id, ReviewItemDecisionDto dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try
+    {
+        var item = await svc.DecideReviewItemAsync(id, dto, ActorOf(u));
+        return item is null ? Results.NotFound(new { error = "Không tìm thấy mục rà soát." }) : Results.Ok(item);
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/reviews/campaigns/{id:long}/complete", async (long id, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var res = await svc.CompleteReviewCampaignAsync(id, ActorOf(u));
+    return res is null ? Results.NotFound(new { error = "Không tìm thấy chiến dịch." }) : Results.Ok(res);
+}).RequireAuthorization();
+
+// ===== Immutable Audit Logs & Integrity Verification =====
+app.MapGet("/api/v1/audit-logs", async (string? action, string? q, string? result, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAuditLogsPagedAsync(action, q, result, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/audit-logs/verify-chain", async (IRbacService svc) =>
+    Results.Ok(await svc.VerifyAuditChainAsync())).RequireAuthorization();
+
+// ===== Security & Compliance BI Reports =====
+app.MapGet("/api/v1/reports/bi", async (IRbacService svc) =>
+    Results.Ok(await svc.GetBiReportSummaryAsync())).RequireAuthorization();
+
+// ===== Orgs / Tenants (Masked Keys + Mandatory Auth on /api/orgs/register) =====
+app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
+{
+    var orgs = await db.Orgs.OrderBy(o => o.CreatedAt).ToListAsync();
+    var items = orgs.Select(o => new
+    {
+        o.Id,
+        o.OrgCode,
+        o.Name,
+        apiKeyMasked = SecurityUtil.MaskApiKey(o.ApiKey),
+        o.TaxCode,
+        o.PlanTier,
+        o.MaxSeats,
+        o.MonthlyApiQuota,
+        o.DpoName,
+        o.DpoEmail,
+        o.ComplianceProfile,
+        o.Status,
+        o.CreatedAt,
+        current = o.Id == tc.OrgId
+    }).ToList();
+    return Results.Ok(new { currentOrgId = tc.OrgId, items });
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/orgs", async (string? q, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListOrgsPagedAsync(q, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/orgs", async (OrgUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    string.IsNullOrWhiteSpace(dto.Name) ? Results.BadRequest(new { error = "Cần tên tổ chức." }) : Results.Ok(await svc.UpsertOrgAsync(null, dto, ActorOf(u)))).RequireAuthorization();
+app.MapPut("/api/v1/orgs/{id:guid}", async (Guid id, OrgUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
+    Results.Ok(await svc.UpsertOrgAsync(id, dto, ActorOf(u)))).RequireAuthorization();
+app.MapDelete("/api/v1/orgs/{id:guid}", async (Guid id, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try
+    {
+        var r = await svc.DeleteOrgAsync(id, ActorOf(u));
+        return r is null ? Results.NotFound(new { error = "Không tìm thấy tổ chức." }) : Results.Ok(r);
+    }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/orgs/{id:guid}/rotate-key", async (Guid id, ClaimsPrincipal u, IRbacService svc) =>
+{
+    var r = await svc.RotateOrgApiKeyAsync(id, ActorOf(u));
+    return r is null ? Results.NotFound(new { error = "Không tìm thấy tổ chức." }) : Results.Ok(r);
+}).RequireAuthorization();
+app.MapPost("/api/v1/orgs/{id:guid}/switch", async (Guid id, AppDbContext db, HttpContext ctx) =>
+{
+    var org = await db.Orgs.FirstOrDefaultAsync(o => o.Id == id);
+    if (org is null) return Results.NotFound(new { error = "Không tìm thấy tổ chức." });
+    ctx.Response.Cookies.Append("vc_org_id", org.Id.ToString(), new CookieOptions
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        Secure = ctx.Request.IsHttps,
+        Path = "/",
+        MaxAge = TimeSpan.FromDays(30)
+    });
+    return Results.Ok(new { currentOrgId = org.Id, name = org.Name });
+}).RequireAuthorization();
+
+app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db, ClaimsPrincipal u) =>
+{
+    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cần Name." });
+    var rawKey = "rbc_" + Guid.NewGuid().ToString("N");
+    var org = new Org
+    {
+        OrgCode = dto.Name.Trim().ToUpperInvariant().Replace(" ", "_"),
+        Name = dto.Name.Trim(),
+        ApiKey = rawKey,
+        ApiKeyHash = SecurityUtil.Sha256Hex(rawKey),
+        Status = "ACTIVE",
+        CreatedAt = DateTime.UtcNow,
+        UpdatedAtUtc = DateTime.UtcNow
+    };
+    db.Orgs.Add(org);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { orgId = org.Id, orgCode = org.OrgCode, apiKeyMasked = SecurityUtil.MaskApiKey(rawKey), issuedBy = ActorOf(u) });
+}).RequireAuthorization();
+
+// Bulk Import
 app.MapPost("/api/import/roles", async (List<CodeNameDto> rows, ClaimsPrincipal u, IRbacService svc) =>
 {
     if (rows is null || rows.Count == 0) return Results.BadRequest(new { error = "Không có dữ liệu import." });
@@ -305,7 +565,8 @@ app.MapPost("/api/import/roles", async (List<CodeNameDto> rows, ClaimsPrincipal 
     foreach (var r in rows)
     {
         if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name)) continue;
-        await svc.AddRoleAsync(r.Code, r.Name, ActorOf(u)); n++;
+        await svc.AddRoleAsync(r.Code, r.Name, ActorOf(u));
+        n++;
     }
     return Results.Ok(new { imported = n, total = rows.Count });
 }).RequireAuthorization();
@@ -317,22 +578,19 @@ app.MapPost("/api/import/userroles", async (List<ImportUserRoleDto> rows, Claims
     foreach (var r in rows)
     {
         if (string.IsNullOrWhiteSpace(r.UserCode)) continue;
-        if (r.FlagSysAdmin == "1") { await svc.AddRoleAsync("SYSADMIN", "Quản trị hệ thống (Sys_Access)", ActorOf(u)); await svc.AssignAsync(r.UserCode, "SYSADMIN", ActorOf(u)); n++; }
-        if (r.FlagSysViewer == "1") { await svc.AddRoleAsync("SYSVIEWER", "Xem hệ thống (Sys_Access)", ActorOf(u)); await svc.AssignAsync(r.UserCode, "SYSVIEWER", ActorOf(u)); n++; }
+        if (r.FlagSysAdmin == "1") { await svc.AddRoleAsync("SYSADMIN", "Quản trị hệ thống", ActorOf(u)); await svc.AssignAsync(r.UserCode, "SYSADMIN", ActorOf(u)); n++; }
+        if (r.FlagSysViewer == "1") { await svc.AddRoleAsync("SYSVIEWER", "Xem hệ thống", ActorOf(u)); await svc.AssignAsync(r.UserCode, "SYSVIEWER", ActorOf(u)); n++; }
     }
     return Results.Ok(new { assigned = n, total = rows.Count });
 }).RequireAuthorization();
 
-app.MapPost("/api/orgs/register", async (RegisterOrgDto dto, AppDbContext db) =>
-{
-    if (string.IsNullOrWhiteSpace(dto.Name)) return Results.BadRequest(new { error = "Cần Name." });
-    var org = new Org { Name = dto.Name.Trim(), ApiKey = "rbc_" + Guid.NewGuid().ToString("N") };
-    db.Orgs.Add(org); await db.SaveChangesAsync();
-    return Results.Ok(new { orgId = org.Id, apiKey = org.ApiKey });
-});
+// React Router BrowserRouter fallback (never shadows /api/*)
+app.MapFallbackToFile("index.html");
 
 app.Run();
 
 record LoginDto(string? Email, string? Password);
 record RegisterOrgDto(string Name);
 record ImportUserRoleDto(string? UserCode, string? FlagSysAdmin, string? FlagSysViewer);
+
+public partial class Program { }

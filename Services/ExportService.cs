@@ -1,9 +1,9 @@
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using MiniRBAC.Data;
-using QuestPDF.Fluent;
-using QuestPDF.Helpers;
-using QuestPDF.Infrastructure;
+using PdfSharpCore.Drawing;
+using PdfSharpCore.Fonts;
+using PdfSharpCore.Pdf;
 
 namespace MiniRBAC.Services;
 
@@ -13,24 +13,61 @@ public interface IRbacExportService
     Task<(string FileName, byte[] Content)> ExportRbacMatrixPdfAsync(CancellationToken ct = default);
 }
 
-public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : IRbacExportService
+internal sealed class UnicodeFontResolver : IFontResolver
 {
-    private static readonly string PdfFont = OperatingSystem.IsLinux() ? "DejaVu Sans" : "Arial";
+    public static readonly UnicodeFontResolver Instance = new();
+    private static readonly object LockObj = new();
+    private static bool _registered;
 
-    private static readonly Color BrandTeal = Color.FromHex("#0F766E");
-    private static readonly Color SlateDark = Color.FromHex("#0F172A");
-    private static readonly Color SlateMuted = Color.FromHex("#475569");
-    private static readonly Color BorderLight = Color.FromHex("#CBD5E1");
-    private static readonly Color SurfaceAlt = Color.FromHex("#F8FAFC");
-    private static readonly Color OkColor = Color.FromHex("#059669");
-    private static readonly Color WarnColor = Color.FromHex("#D97706");
-    private static readonly Color ErrColor = Color.FromHex("#DC2626");
-
-    static RbacExportService()
+    public static void EnsureRegistered()
     {
-        QuestPDF.Settings.License = LicenseType.Community;
+        if (_registered) return;
+        lock (LockObj)
+        {
+            if (_registered) return;
+            GlobalFontSettings.FontResolver = Instance;
+            _registered = true;
+        }
     }
 
+    public string DefaultFontName => "VantaSans";
+
+    public byte[] GetFont(string faceName)
+    {
+        bool bold = faceName.Contains("Bold", StringComparison.OrdinalIgnoreCase);
+        var candidates = OperatingSystem.IsLinux()
+            ? (bold
+                ? new[] { "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" }
+                : new[] { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" })
+            : (bold
+                ? new[] { @"C:\Windows\Fonts\arialbd.ttf", @"C:\Windows\Fonts\segoeuib.ttf", @"C:\Windows\Fonts\arial.ttf" }
+                : new[] { @"C:\Windows\Fonts\arial.ttf", @"C:\Windows\Fonts\segoeui.ttf" });
+
+        foreach (var path in candidates)
+        {
+            if (File.Exists(path)) return File.ReadAllBytes(path);
+        }
+
+        // Fallback to any .ttf in system fonts folder
+        var fontDir = OperatingSystem.IsLinux() ? "/usr/share/fonts" : @"C:\Windows\Fonts";
+        if (Directory.Exists(fontDir))
+        {
+            var first = Directory.EnumerateFiles(fontDir, "*.ttf", SearchOption.AllDirectories).FirstOrDefault();
+            if (first != null) return File.ReadAllBytes(first);
+        }
+
+        throw new FileNotFoundException("Không tìm thấy font TrueType Unicode cho xuất PDF.");
+    }
+
+    public FontResolverInfo ResolveTypeface(string familyName, bool isBold, bool isItalic)
+    {
+        var key = isBold ? "VantaSans-Bold" : "VantaSans-Regular";
+        return new FontResolverInfo(key);
+    }
+}
+
+public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : IRbacExportService
+{
     private Guid Org => tenant.OrgId;
 
     public async Task<(string FileName, byte[] Content)> ExportRbacExcelAsync(CancellationToken ct = default)
@@ -39,7 +76,9 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         var roles = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code).ToListAsync(ct);
         var perms = await db.Permissions.Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code).ToListAsync(ct);
         var grants = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync(ct);
-        var assignments = await db.UserRoles.Where(x => x.OrgId == Org).ToListAsync(ct);
+        var assignments = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync(ct);
+        var sodRules = await db.SodConflictRules.Where(x => x.OrgId == Org && x.IsActive).ToListAsync(ct);
+        var requests = await db.AccessRequests.Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).ToListAsync(ct);
 
         var grantSet = grants
             .Select(g => $"{g.RoleCode}::{g.PermissionCode}")
@@ -53,10 +92,12 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         {
             ("STT", 7),
             ("Mã vai trò", 20),
-            ("Tên mô tả vai trò", 36),
-            ("Số quyền được cấp", 20),
-            ("Số người dùng", 18),
-            ("Tổ chức", 24)
+            ("Tên mô tả vai trò", 34),
+            ("Vai trò cha", 18),
+            ("Mức rủi ro", 14),
+            ("Số quyền được cấp", 18),
+            ("Số người dùng", 16),
+            ("Tổ chức", 22)
         };
         StyleHeaderRow(wsRoles, roleHeaders);
         for (int i = 0; i < roles.Count; i++)
@@ -66,9 +107,11 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             wsRoles.Cell(row, 1).Value = i + 1;
             wsRoles.Cell(row, 2).Value = r.Code;
             wsRoles.Cell(row, 3).Value = r.Name;
-            wsRoles.Cell(row, 4).Value = grants.Count(g => string.Equals(g.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase));
-            wsRoles.Cell(row, 5).Value = assignments.Count(u => string.Equals(u.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase));
-            wsRoles.Cell(row, 6).Value = orgName;
+            wsRoles.Cell(row, 4).Value = r.ParentRoleCode ?? "—";
+            wsRoles.Cell(row, 5).Value = r.RiskLevel;
+            wsRoles.Cell(row, 6).Value = grants.Count(g => string.Equals(g.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase));
+            wsRoles.Cell(row, 7).Value = assignments.Count(u => string.Equals(u.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase));
+            wsRoles.Cell(row, 8).Value = orgName;
             if (i % 2 == 1)
                 wsRoles.Range(row, 1, row, roleHeaders.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#F8FAFC");
         }
@@ -80,8 +123,10 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         {
             ("STT", 7),
             ("Mã quyền", 28),
-            ("Mô tả nghiệp vụ", 40),
-            ("Phân hệ", 18),
+            ("Mô tả nghiệp vụ", 38),
+            ("Phân hệ", 16),
+            ("Phân loại dữ liệu", 20),
+            ("Điểm rủi ro", 13),
             ("Số vai trò được cấp", 20),
             ("Các vai trò sở hữu", 42)
         };
@@ -100,8 +145,10 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             wsPerms.Cell(row, 2).Value = p.Code;
             wsPerms.Cell(row, 3).Value = p.Name;
             wsPerms.Cell(row, 4).Value = string.IsNullOrWhiteSpace(p.Module) ? "General" : p.Module;
-            wsPerms.Cell(row, 5).Value = grantedRoles.Count;
-            wsPerms.Cell(row, 6).Value = grantedRoles.Count > 0 ? string.Join(", ", grantedRoles) : "—";
+            wsPerms.Cell(row, 5).Value = p.DataClassification;
+            wsPerms.Cell(row, 6).Value = p.RiskScore;
+            wsPerms.Cell(row, 7).Value = grantedRoles.Count;
+            wsPerms.Cell(row, 8).Value = grantedRoles.Count > 0 ? string.Join(", ", grantedRoles) : "—";
             if (i % 2 == 1)
                 wsPerms.Range(row, 1, row, permHeaders.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#F8FAFC");
         }
@@ -113,7 +160,7 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         {
             ("STT", 7),
             ("Mã quyền", 28),
-            ("Mô tả quyền", 38),
+            ("Mô tả quyền", 36),
             ("Phân hệ", 16)
         };
         foreach (var r in roles)
@@ -193,6 +240,56 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         }
         wsUsers.Range(1, 1, Math.Max(1, userGroups.Count + 1), userHeaders.Length).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
 
+        // Sheet 5: Quy tắc Xung đột SoD & Yêu cầu JIT
+        var wsSod = wb.Worksheets.Add("SoD & Yêu cầu JIT");
+        var sodHeaders = new (string Title, double Width)[]
+        {
+            ("Mã Quy tắc", 16),
+            ("Tên quy tắc SoD", 36),
+            ("Quyền / Vai trò 1", 26),
+            ("Quyền / Vai trò 2", 26),
+            ("Mức độ", 14),
+            ("Chế độ chặn", 20),
+            ("Chuẩn tham chiếu", 22)
+        };
+        StyleHeaderRow(wsSod, sodHeaders);
+        for (int i = 0; i < sodRules.Count; i++)
+        {
+            var s = sodRules[i];
+            int row = i + 2;
+            wsSod.Cell(row, 1).Value = s.RuleCode;
+            wsSod.Cell(row, 2).Value = s.RuleName;
+            wsSod.Cell(row, 3).Value = s.LeftCode;
+            wsSod.Cell(row, 4).Value = s.RightCode;
+            wsSod.Cell(row, 5).Value = s.Severity;
+            wsSod.Cell(row, 6).Value = s.EnforcementMode;
+            wsSod.Cell(row, 7).Value = s.ComplianceRef;
+        }
+        int jitStart = sodRules.Count + 4;
+        wsSod.Cell(jitStart, 1).Value = "DANH SÁCH YÊU CẦU TRUY CẬP JIT";
+        wsSod.Cell(jitStart, 1).Style.Font.Bold = true;
+        var jitCols = new[] { "Mã phiếu", "Người nhận", "Vai trò", "Phạm vi", "Thời hạn (h)", "Trạng thái", "Cảnh báo SoD" };
+        for (int c = 0; c < jitCols.Length; c++)
+        {
+            var cell = wsSod.Cell(jitStart + 1, c + 1);
+            cell.Value = jitCols[c];
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#0F766E");
+            cell.Style.Font.FontColor = XLColor.White;
+            cell.Style.Font.Bold = true;
+        }
+        for (int i = 0; i < requests.Count; i++)
+        {
+            var rq = requests[i];
+            int row = jitStart + 2 + i;
+            wsSod.Cell(row, 1).Value = rq.RequestNo;
+            wsSod.Cell(row, 2).Value = rq.TargetUserKey;
+            wsSod.Cell(row, 3).Value = rq.RoleCode;
+            wsSod.Cell(row, 4).Value = rq.ScopeUnitCode ?? "ALL";
+            wsSod.Cell(row, 5).Value = rq.DurationHours ?? 0;
+            wsSod.Cell(row, 6).Value = rq.Status;
+            wsSod.Cell(row, 7).Value = rq.SodConflictSummary ?? "Không xung đột";
+        }
+
         using var ms = new MemoryStream();
         wb.SaveAs(ms);
         return ($"minirbac-phan-quyen-{DateTime.Now:yyyyMMdd}.xlsx", ms.ToArray());
@@ -200,15 +297,15 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
 
     public async Task<(string FileName, byte[] Content)> ExportRbacMatrixPdfAsync(CancellationToken ct = default)
     {
+        UnicodeFontResolver.EnsureRegistered();
+
         var orgName = await db.Orgs.Where(o => o.Id == Org).Select(o => o.Name).FirstOrDefaultAsync(ct) ?? "MiniRBAC";
         var roles = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code).ToListAsync(ct);
         var perms = await db.Permissions.Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code).ToListAsync(ct);
         var grants = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync(ct);
-        var assignments = await db.UserRoles.Where(x => x.OrgId == Org).ToListAsync(ct);
-        var recentAudits = await db.AuditLogs.Where(x => x.OrgId == Org)
-            .OrderByDescending(x => x.Id)
-            .Take(15)
-            .ToListAsync(ct);
+        var assignments = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync(ct);
+        var sodRules = await db.SodConflictRules.Where(x => x.OrgId == Org && x.IsActive).ToListAsync(ct);
+        var recentAudits = await db.AuditLogs.Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).Take(30).ToListAsync(ct);
 
         int allowChecks = await db.AuditLogs.CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == true, ct);
         int denyChecks = await db.AuditLogs.CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == false, ct);
@@ -223,245 +320,117 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             .Select(g =>
             {
                 var rList = g.Select(x => x.RoleCode).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c).ToList();
-                var pCount = grants.Where(rp => rList.Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase))
-                    .Select(rp => rp.PermissionCode).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-                return (UserKey: g.Key, Roles: rList, EffectivePermsCount: pCount);
+                var pSet = grants.Where(rp => rList.Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase))
+                    .Select(rp => rp.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var sodHit = sodRules.Any(s => pSet.Contains(s.LeftCode) && pSet.Contains(s.RightCode));
+                return (UserKey: g.Key, Roles: rList, EffectivePermsCount: pSet.Count, HasSod: sodHit);
             })
             .ToList();
 
-        var pdfBytes = Document.Create(container =>
+        using var doc = new PdfDocument();
+        doc.Info.Title = $"Báo cáo Kiểm toán RBAC - {orgName}";
+        doc.Info.Author = "MiniRBAC Governance Engine";
+
+        var writer = new PdfLayoutWriter(doc, orgName);
+        writer.DrawHeader("BÁO CÁO KIỂM TOÁN MA TRẬN PHÂN QUYỀN RBAC & TUÂN THỦ",
+            "Phục vụ kiểm soát truy cập nội bộ, tách bạch nhiệm vụ (SoD) & tuân thủ NĐ 13/2023/NĐ-CP");
+
+        writer.DrawKpiStrip(new[]
         {
-            container.Page(page =>
+            ("Vai trò (Roles)", roles.Count.ToString()),
+            ("Mã quyền", perms.Count.ToString()),
+            ("Cặp Grant", grants.Count.ToString()),
+            ("Nhân sự hiệu lực", userGroups.Count.ToString()),
+            ("ALLOW / DENY", $"{allowChecks} / {denyChecks}")
+        });
+
+        // Section 1: Roles
+        writer.DrawSectionTitle("1. Danh mục Vai trò & Phân cấp Rủi ro");
+        writer.DrawTable(
+            new[] { ("STT", 35.0), ("Mã vai trò", 110.0), ("Tên mô tả", 260.0), ("Vai trò cha", 95.0), ("Rủi ro", 80.0), ("Quyền", 75.0), ("Nhân sự", 85.0) },
+            roles.Select((r, idx) => new[]
             {
-                page.Size(PageSizes.A4.Landscape());
-                page.Margin(24);
-                page.DefaultTextStyle(x => x.FontFamily(PdfFont).FontSize(8.5f).FontColor(SlateDark));
+                (idx + 1).ToString(),
+                r.Code,
+                r.Name,
+                r.ParentRoleCode ?? "—",
+                r.RiskLevel,
+                grants.Count(g => string.Equals(g.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase)).ToString(),
+                assignments.Count(u => string.Equals(u.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase)).ToString()
+            }).ToList()
+        );
 
-                page.Header().Column(col =>
+        // Section 2: Matrix chunked cleanly (6 roles per table chunk, zero truncation!)
+        writer.DrawSectionTitle("2. Ma trận Phân quyền Chi tiết (Toàn bộ Vai trò × Quyền chức năng)");
+        const int chunkSize = 6;
+        for (int offset = 0; offset < roles.Count; offset += chunkSize)
+        {
+            var chunk = roles.Skip(offset).Take(chunkSize).ToList();
+            var cols = new List<(string, double)>
+            {
+                ("Mã quyền", 155.0),
+                ("Mô tả nghiệp vụ", 190.0),
+                ("Phân hệ", 70.0)
+            };
+            double rem = (740.0 - 415.0) / Math.Max(1, chunk.Count);
+            foreach (var r in chunk) cols.Add((r.Code, rem));
+
+            var rows = perms.Select(p =>
+            {
+                var line = new List<string>
                 {
-                    col.Item().Row(row =>
-                    {
-                        row.RelativeItem().Column(c =>
-                        {
-                            c.Item().Text(orgName.ToUpperInvariant()).FontSize(8.5f).Bold().FontColor(BrandTeal);
-                            c.Item().Text("BÁO CÁO KIỂM TOÁN MA TRẬN PHÂN QUYỀN RBAC").FontSize(14).Bold().FontColor(SlateDark);
-                            c.Item().Text("Phục vụ kiểm soát truy cập nội bộ & tuân thủ Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân")
-                                .FontSize(9).SemiBold().FontColor(SlateMuted);
-                        });
-                        row.ConstantItem(180).AlignRight().Column(c =>
-                        {
-                            c.Item().AlignRight().Text("Mô hình: Zero-Trust ALLOW").FontSize(8.5f).Bold().FontColor(BrandTeal);
-                            c.Item().AlignRight().Text($"Ngày kiểm toán: {DateTime.Now:dd/MM/yyyy HH:mm}").FontSize(8).FontColor(SlateMuted);
-                            c.Item().AlignRight().Text($"Đơn vị: {orgName}").FontSize(8).FontColor(SlateMuted);
-                        });
-                    });
-                    col.Item().PaddingTop(5).LineHorizontal(1.5f).LineColor(BrandTeal);
-                });
+                    p.Code,
+                    Truncate(p.Name, 36),
+                    string.IsNullOrWhiteSpace(p.Module) ? "General" : p.Module!
+                };
+                foreach (var r in chunk)
+                    line.Add(grantSet.Contains($"{r.Code}::{p.Code}") ? "ALLOW" : "—");
+                return line.ToArray();
+            }).ToList();
 
-                page.Content().PaddingVertical(8).Column(col =>
-                {
-                    col.Spacing(10);
+            writer.DrawTable(cols.ToArray(), rows, compact: true);
+        }
 
-                    // KPI strip
-                    col.Item().Row(r =>
-                    {
-                        r.Spacing(8);
-                        AddKpiBox(r.RelativeItem(), "Vai trò (Roles)", roles.Count.ToString(), BrandTeal);
-                        AddKpiBox(r.RelativeItem(), "Mã quyền (Permissions)", perms.Count.ToString(), SlateDark);
-                        AddKpiBox(r.RelativeItem(), "Cặp cấp quyền (Grants)", grants.Count.ToString(), OkColor);
-                        AddKpiBox(r.RelativeItem(), "Người dùng đã gán", userGroups.Count.ToString(), BrandTeal);
-                        AddKpiBox(r.RelativeItem(), "Kiểm tra ALLOW / DENY", $"{allowChecks} / {denyChecks}", WarnColor);
-                    });
+        // Section 3: Users & Effective Permissions + SoD flag
+        writer.DrawSectionTitle($"3. Người dùng, Vai trò Hiệu lực & Cảnh báo SoD ({userGroups.Count} tài khoản)");
+        writer.DrawTable(
+            new[] { ("STT", 35.0), ("Định danh người dùng", 210.0), ("Vai trò được gán", 285.0), ("Quyền HL", 95.0), ("Trạng thái SoD", 115.0) },
+            userGroups.Select((u, idx) => new[]
+            {
+                (idx + 1).ToString(),
+                u.UserKey,
+                string.Join(", ", u.Roles),
+                $"{u.EffectivePermsCount} quyền",
+                u.HasSod ? "CẢNH BÁO SoD" : "Đạt chuẩn"
+            }).ToList()
+        );
 
-                    // Section 1: Roles summary
-                    col.Item().Text("1. Danh mục Vai trò & Phạm vi cấp quyền").FontSize(10).Bold().FontColor(BrandTeal);
-                    col.Item().Table(table =>
-                    {
-                        table.ColumnsDefinition(cols =>
-                        {
-                            cols.ConstantColumn(28);
-                            cols.RelativeColumn(1.2f);
-                            cols.RelativeColumn(2.4f);
-                            cols.ConstantColumn(95);
-                            cols.ConstantColumn(95);
-                        });
-                        table.Header(h =>
-                        {
-                            AddPdfTableHeader(h, "STT", "Mã vai trò", "Tên mô tả", "Số quyền Grant", "Số người dùng");
-                        });
-                        for (int i = 0; i < roles.Count; i++)
-                        {
-                            var r = roles[i];
-                            var bg = i % 2 == 1 ? SurfaceAlt : Colors.White;
-                            var pCnt = grants.Count(g => string.Equals(g.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase));
-                            var uCnt = assignments.Count(u => string.Equals(u.RoleCode, r.Code, StringComparison.OrdinalIgnoreCase));
-                            AddPdfCell(table, (i + 1).ToString(), bg, alignCenter: true);
-                            AddPdfCell(table, r.Code, bg, bold: true);
-                            AddPdfCell(table, r.Name, bg);
-                            AddPdfCell(table, pCnt.ToString(), bg, alignCenter: true);
-                            AddPdfCell(table, uCnt.ToString(), bg, alignCenter: true);
-                        }
-                    });
+        // Section 4: Recent Immutable Audit Logs
+        writer.DrawSectionTitle($"4. Nhật ký Kiểm toán Bất biến gần nhất ({recentAudits.Count} bản ghi)");
+        writer.DrawTable(
+            new[] { ("Thời gian", 95.0), ("Hành động", 110.0), ("Tác nhân", 130.0), ("Đối tượng", 175.0), ("Chi tiết", 170.0), ("Kết quả", 60.0) },
+            recentAudits.Select(a => new[]
+            {
+                a.CreatedAt.ToString("dd/MM/yy HH:mm"),
+                a.Action,
+                Truncate(a.Actor, 22),
+                Truncate(a.Target, 30),
+                Truncate(a.Detail ?? "—", 32),
+                a.Allowed == true ? "ALLOW" : a.Allowed == false ? "DENY" : "INFO"
+            }).ToList(),
+            compact: true
+        );
 
-                    // Section 2: RBAC Matrix
-                    col.Item().PaddingTop(4).Text("2. Ma trận Phân quyền chi tiết (Vai trò × Quyền chức năng)").FontSize(10).Bold().FontColor(BrandTeal);
-                    if (roles.Count > 0 && perms.Count > 0)
-                    {
-                        // Show up to 10 roles per matrix table cleanly on landscape A4
-                        var roleColumns = roles.Take(10).ToList();
-                        col.Item().Table(table =>
-                        {
-                            table.ColumnsDefinition(cols =>
-                            {
-                                cols.RelativeColumn(2.2f);
-                                cols.RelativeColumn(2.2f);
-                                cols.ConstantColumn(62);
-                                foreach (var _ in roleColumns)
-                                    cols.RelativeColumn(1f);
-                            });
-                            table.Header(h =>
-                            {
-                                var headers = new List<string> { "Mã quyền", "Mô tả nghiệp vụ", "Phân hệ" };
-                                headers.AddRange(roleColumns.Select(r => r.Code));
-                                AddPdfTableHeader(h, headers.ToArray());
-                            });
-                            for (int i = 0; i < perms.Count; i++)
-                            {
-                                var p = perms[i];
-                                var bg = i % 2 == 1 ? SurfaceAlt : Colors.White;
-                                AddPdfCell(table, p.Code, bg, bold: true, fontSize: 7.5f);
-                                AddPdfCell(table, p.Name, bg, fontSize: 7.5f);
-                                AddPdfCell(table, string.IsNullOrWhiteSpace(p.Module) ? "General" : p.Module!, bg, alignCenter: true, fontSize: 7.5f);
+        writer.DrawSignOffBlock();
+        writer.FinishFooters();
 
-                                foreach (var r in roleColumns)
-                                {
-                                    bool has = grantSet.Contains($"{r.Code}::{p.Code}");
-                                    AddPdfCell(table, has ? "✓" : "—", bg, alignCenter: true, bold: has,
-                                        textColor: has ? OkColor : SlateMuted, fontSize: 8.5f);
-                                }
-                            }
-                        });
-                    }
-
-                    // Section 3: Users & Effective Permissions
-                    col.Item().PaddingTop(4).Text($"3. Người dùng & Vai trò hiệu lực ({userGroups.Count} tài khoản)").FontSize(10).Bold().FontColor(BrandTeal);
-                    col.Item().Table(table =>
-                    {
-                        table.ColumnsDefinition(cols =>
-                        {
-                            cols.ConstantColumn(28);
-                            cols.RelativeColumn(2f);
-                            cols.RelativeColumn(2.4f);
-                            cols.ConstantColumn(105);
-                        });
-                        table.Header(h =>
-                        {
-                            AddPdfTableHeader(h, "STT", "Định danh người dùng", "Vai trò được gán", "Quyền hiệu lực");
-                        });
-                        if (userGroups.Count == 0)
-                        {
-                            table.Cell().ColumnSpan(4).Border(0.5f).BorderColor(BorderLight).Padding(6)
-                                .Text("Chưa có người dùng nào được gán vai trò.").FontColor(SlateMuted).Italic();
-                        }
-                        else
-                        {
-                            for (int i = 0; i < userGroups.Count; i++)
-                            {
-                                var u = userGroups[i];
-                                var bg = i % 2 == 1 ? SurfaceAlt : Colors.White;
-                                AddPdfCell(table, (i + 1).ToString(), bg, alignCenter: true);
-                                AddPdfCell(table, u.UserKey, bg, bold: true);
-                                AddPdfCell(table, string.Join(", ", u.Roles), bg);
-                                AddPdfCell(table, $"{u.EffectivePermsCount} quyền", bg, alignCenter: true);
-                            }
-                        }
-                    });
-
-                    // Section 4: Recent Audit Logs
-                    col.Item().PaddingTop(4).Text($"4. Nhật ký Kiểm toán Phân quyền gần nhất ({recentAudits.Count} bản ghi)").FontSize(10).Bold().FontColor(BrandTeal);
-                    col.Item().Table(table =>
-                    {
-                        table.ColumnsDefinition(cols =>
-                        {
-                            cols.ConstantColumn(95);
-                            cols.ConstantColumn(95);
-                            cols.RelativeColumn(1.4f);
-                            cols.RelativeColumn(1.8f);
-                            cols.RelativeColumn(2f);
-                            cols.ConstantColumn(55);
-                        });
-                        table.Header(h =>
-                        {
-                            AddPdfTableHeader(h, "Thời gian", "Hành động", "Tác nhân", "Đối tượng", "Chi tiết", "Kết quả");
-                        });
-                        for (int i = 0; i < recentAudits.Count; i++)
-                        {
-                            var a = recentAudits[i];
-                            var bg = i % 2 == 1 ? SurfaceAlt : Colors.White;
-                            var resText = a.Allowed == true ? "ALLOW" : a.Allowed == false ? "DENY" : "INFO";
-                            var resColor = a.Allowed == true ? OkColor : a.Allowed == false ? ErrColor : SlateMuted;
-                            AddPdfCell(table, a.CreatedAt.ToString("dd/MM/yy HH:mm"), bg, alignCenter: true, fontSize: 7.5f);
-                            AddPdfCell(table, a.Action, bg, bold: true, fontSize: 7.5f);
-                            AddPdfCell(table, a.Actor, bg, fontSize: 7.5f);
-                            AddPdfCell(table, a.Target, bg, fontSize: 7.5f);
-                            AddPdfCell(table, a.Detail ?? "—", bg, fontSize: 7.5f);
-                            AddPdfCell(table, resText, bg, alignCenter: true, bold: true, textColor: resColor, fontSize: 7.5f);
-                        }
-                    });
-
-                    // Compliance Note & Sign-off
-                    col.Item().Border(0.75f).BorderColor(BorderLight).Background(SurfaceAlt).Padding(8).Column(c =>
-                    {
-                        c.Item().Text("CAM KẾT KIỂM SOÁT TRUY CẬP & TUÂN THỦ NĐ 13/2023/NĐ-CP").FontSize(8.5f).Bold().FontColor(BrandTeal);
-                        c.Item().Text("Báo cáo này xác nhận cấu hình phân quyền theo nguyên tắc tối thiểu (Least Privilege / Default Deny). Mọi thay đổi Grant/Revoke và gán vai trò đều được lưu vết trong nhật ký kiểm toán phục vụ thanh tra nội bộ.")
-                            .FontSize(8).FontColor(SlateMuted);
-                    });
-
-                    col.Item().PaddingTop(8).Row(sig =>
-                    {
-                        sig.RelativeItem().AlignCenter().Column(c =>
-                        {
-                            c.Item().AlignCenter().Text("NGƯỜI LẬP BÁO CÁO").Bold().FontSize(8.5f);
-                            c.Item().AlignCenter().Text("(Quản trị hệ thống)").FontSize(7.5f).FontColor(SlateMuted);
-                            c.Item().PaddingTop(28).AlignCenter().Text("........................").FontSize(8.5f);
-                        });
-                        sig.RelativeItem().AlignCenter().Column(c =>
-                        {
-                            c.Item().AlignCenter().Text("KIỂM SOÁT NỘI BỘ / DPO").Bold().FontSize(8.5f);
-                            c.Item().AlignCenter().Text("(Xác nhận tuân thủ NĐ 13/2023)").FontSize(7.5f).FontColor(SlateMuted);
-                            c.Item().PaddingTop(28).AlignCenter().Text("........................").FontSize(8.5f);
-                        });
-                        sig.RelativeItem().AlignCenter().Column(c =>
-                        {
-                            c.Item().AlignCenter().Text("LÃNH ĐẠO PHÊ DUYỆT").Bold().FontSize(8.5f);
-                            c.Item().AlignCenter().Text("(Ký và đóng dấu)").FontSize(7.5f).FontColor(SlateMuted);
-                            c.Item().PaddingTop(28).AlignCenter().Text("........................").FontSize(8.5f);
-                        });
-                    });
-                });
-
-                page.Footer().Column(col =>
-                {
-                    col.Item().LineHorizontal(0.5f).LineColor(BorderLight);
-                    col.Item().PaddingTop(4).Row(r =>
-                    {
-                        r.RelativeItem().Text($"MiniRBAC · {orgName} · Báo cáo Kiểm toán Phân quyền RBAC (NĐ 13/2023/NĐ-CP)")
-                            .FontSize(8).FontColor(SlateMuted);
-                        r.ConstantItem(100).AlignRight().Text(t =>
-                        {
-                            t.DefaultTextStyle(s => s.FontSize(8).FontColor(SlateMuted));
-                            t.Span("Trang ");
-                            t.CurrentPageNumber();
-                            t.Span(" / ");
-                            t.TotalPages();
-                        });
-                    });
-                });
-            });
-        }).GeneratePdf();
-
-        return ($"minirbac-audit-matrix-{DateTime.Now:yyyyMMdd}.pdf", pdfBytes);
+        using var ms = new MemoryStream();
+        doc.Save(ms, false);
+        return ($"minirbac-audit-matrix-{DateTime.Now:yyyyMMdd}.pdf", ms.ToArray());
     }
+
+    private static string Truncate(string s, int max) =>
+        s.Length <= max ? s : s[..(max - 1)] + "…";
 
     private static void StyleHeaderRow(IXLWorksheet ws, (string Title, double Width)[] headers)
     {
@@ -481,29 +450,173 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         }
     }
 
-    private static void AddKpiBox(IContainer container, string label, string value, Color accent)
+    private sealed class PdfLayoutWriter
     {
-        container.Border(0.75f).BorderColor(BorderLight).Background(Colors.White).Padding(7).Column(c =>
-        {
-            c.Item().Text(label).FontSize(7.5f).FontColor(SlateMuted);
-            c.Item().Text(value).FontSize(13).Bold().FontColor(accent);
-        });
-    }
+        private readonly PdfDocument _doc;
+        private readonly string _orgName;
+        private readonly List<(PdfPage Page, XGraphics Gfx)> _pages = new();
+        private PdfPage _page = null!;
+        private XGraphics _gfx = null!;
+        private double _y;
+        private const double MarginX = 48;
+        private const double ContentW = 746; // Landscape A4 (842pt) - 2*48
+        private const double PageBottom = 550;
 
-    private static void AddPdfTableHeader(TableCellDescriptor header, params string[] titles)
-    {
-        foreach (var title in titles)
+        private readonly XFont _fontTitle = new("VantaSans", 14, XFontStyle.Bold);
+        private readonly XFont _fontSub = new("VantaSans", 9, XFontStyle.Regular);
+        private readonly XFont _fontSec = new("VantaSans", 10.5, XFontStyle.Bold);
+        private readonly XFont _fontHeader = new("VantaSans", 7.8, XFontStyle.Bold);
+        private readonly XFont _fontCell = new("VantaSans", 7.5, XFontStyle.Regular);
+        private readonly XFont _fontCellSm = new("VantaSans", 6.8, XFontStyle.Regular);
+        private readonly XFont _fontKpiLbl = new("VantaSans", 7.5, XFontStyle.Regular);
+        private readonly XFont _fontKpiVal = new("VantaSans", 12, XFontStyle.Bold);
+
+        private readonly XBrush _tealBrush = new XSolidBrush(XColor.FromArgb(15, 118, 110));
+        private readonly XBrush _darkBrush = new XSolidBrush(XColor.FromArgb(15, 23, 42));
+        private readonly XBrush _mutedBrush = new XSolidBrush(XColor.FromArgb(71, 85, 105));
+        private readonly XBrush _altBrush = new XSolidBrush(XColor.FromArgb(248, 250, 252));
+        private readonly XBrush _okBrush = new XSolidBrush(XColor.FromArgb(5, 150, 105));
+        private readonly XBrush _errBrush = new XSolidBrush(XColor.FromArgb(220, 38, 38));
+        private readonly XPen _borderPen = new(XColor.FromArgb(203, 213, 225), 0.5);
+        private readonly XPen _tealPen = new(XColor.FromArgb(15, 118, 110), 1.4);
+
+        public PdfLayoutWriter(PdfDocument doc, string orgName)
         {
-            header.Cell().Background(BrandTeal).Border(0.5f).BorderColor(BrandTeal).Padding(4)
-                .Text(title).FontSize(8).Bold().FontColor(Colors.White);
+            _doc = doc;
+            _orgName = orgName;
+            NewPage();
         }
-    }
 
-    private static void AddPdfCell(TableDescriptor table, string text, Color bg, bool alignCenter = false, bool bold = false, Color? textColor = null, float fontSize = 8f)
-    {
-        var cell = table.Cell().Background(bg).Border(0.5f).BorderColor(BorderLight).Padding(4);
-        var container = alignCenter ? cell.AlignCenter() : cell;
-        var span = container.Text(text).FontSize(fontSize).FontColor(textColor ?? SlateDark);
-        if (bold) span.Bold();
+        private void NewPage()
+        {
+            _page = _doc.AddPage();
+            _page.Size = PdfSharpCore.PageSize.A4;
+            _page.Orientation = PdfSharpCore.PageOrientation.Landscape;
+            _gfx = XGraphics.FromPdfPage(_page);
+            _pages.Add((_page, _gfx));
+            _y = 36;
+        }
+
+        private void EnsureSpace(double needed)
+        {
+            if (_y + needed > PageBottom) NewPage();
+        }
+
+        public void DrawHeader(string title, string subtitle)
+        {
+            _gfx.DrawString(_orgName.ToUpperInvariant(), _fontHeader, _tealBrush, MarginX, _y);
+            _gfx.DrawString($"Ngày xuất: {DateTime.Now:dd/MM/yyyy HH:mm}", _fontCell, _mutedBrush,
+                new XRect(MarginX, _y - 6, ContentW, 14), XStringFormats.TopRight);
+            _y += 14;
+            _gfx.DrawString(title, _fontTitle, _darkBrush, MarginX, _y);
+            _y += 16;
+            _gfx.DrawString(subtitle, _fontSub, _mutedBrush, MarginX, _y);
+            _y += 10;
+            _gfx.DrawLine(_tealPen, MarginX, _y, MarginX + ContentW, _y);
+            _y += 14;
+        }
+
+        public void DrawKpiStrip((string Label, string Value)[] items)
+        {
+            EnsureSpace(48);
+            double gap = 8;
+            double boxW = (ContentW - gap * (items.Length - 1)) / items.Length;
+            for (int i = 0; i < items.Length; i++)
+            {
+                double x = MarginX + i * (boxW + gap);
+                _gfx.DrawRectangle(_borderPen, XBrushes.White, x, _y, boxW, 40);
+                _gfx.DrawString(items[i].Label, _fontKpiLbl, _mutedBrush, x + 8, _y + 13);
+                _gfx.DrawString(items[i].Value, _fontKpiVal, _tealBrush, x + 8, _y + 31);
+            }
+            _y += 52;
+        }
+
+        public void DrawSectionTitle(string title)
+        {
+            EnsureSpace(32);
+            _y += 6;
+            _gfx.DrawString(title, _fontSec, _tealBrush, MarginX, _y);
+            _y += 10;
+        }
+
+        public void DrawTable((string Header, double Width)[] columns, List<string[]> rows, bool compact = false)
+        {
+            double rowH = compact ? 15.5 : 18.0;
+            var cellFont = compact ? _fontCellSm : _fontCell;
+
+            void DrawHeaderRow()
+            {
+                double x = MarginX;
+                for (int c = 0; c < columns.Length; c++)
+                {
+                    _gfx.DrawRectangle(_tealBrush, x, _y, columns[c].Width, rowH + 2);
+                    _gfx.DrawString(columns[c].Header, _fontHeader, XBrushes.White,
+                        new XRect(x + 4, _y + 1, columns[c].Width - 8, rowH), XStringFormats.CenterLeft);
+                    x += columns[c].Width;
+                }
+                _y += rowH + 2;
+            }
+
+            EnsureSpace(rowH * 2 + 6);
+            DrawHeaderRow();
+
+            for (int r = 0; r < rows.Count; r++)
+            {
+                if (_y + rowH > PageBottom)
+                {
+                    NewPage();
+                    DrawHeaderRow();
+                }
+
+                double x = MarginX;
+                var bg = r % 2 == 1 ? _altBrush : XBrushes.White;
+                for (int c = 0; c < columns.Length; c++)
+                {
+                    string val = c < rows[r].Length ? rows[r][c] : "";
+                    _gfx.DrawRectangle(_borderPen, bg, x, _y, columns[c].Width, rowH);
+                    var brush = val is "ALLOW" or "Đạt chuẩn" ? _okBrush
+                              : val is "DENY" or "CẢNH BÁO SoD" ? _errBrush
+                              : _darkBrush;
+                    _gfx.DrawString(val, cellFont, brush,
+                        new XRect(x + 4, _y, columns[c].Width - 8, rowH), XStringFormats.CenterLeft);
+                    x += columns[c].Width;
+                }
+                _y += rowH;
+            }
+            _y += 8;
+        }
+
+        public void DrawSignOffBlock()
+        {
+            EnsureSpace(90);
+            _gfx.DrawRectangle(_borderPen, _altBrush, MarginX, _y, ContentW, 34);
+            _gfx.DrawString("CAM KẾT KIỂM SOÁT TRUY CẬP & TUÂN THỦ NĐ 13/2023/NĐ-CP - LUẬT BVDLCN 2025", _fontHeader, _tealBrush, MarginX + 8, _y + 13);
+            _gfx.DrawString("Báo cáo này xác nhận cấu hình phân quyền theo nguyên tắc Zero-Trust Least Privilege, kiểm soát SoD và nhật ký bất biến.", _fontCell, _mutedBrush, MarginX + 8, _y + 26);
+            _y += 46;
+
+            double colW = ContentW / 3.0;
+            var titles = new[] { "NGƯỜI LẬP BÁO CÁO", "KIỂM SOÁT NỘI BỘ / DPO", "LÃNH ĐẠO PHÊ DUYỆT" };
+            for (int i = 0; i < 3; i++)
+            {
+                double x = MarginX + i * colW;
+                _gfx.DrawString(titles[i], _fontHeader, _darkBrush, new XRect(x, _y, colW, 14), XStringFormats.TopCenter);
+                _gfx.DrawString("........................", _fontCell, _mutedBrush, new XRect(x, _y + 28, colW, 14), XStringFormats.TopCenter);
+            }
+        }
+
+        public void FinishFooters()
+        {
+            int total = _pages.Count;
+            for (int i = 0; i < total; i++)
+            {
+                var (_, gfx) = _pages[i];
+                gfx.DrawLine(_borderPen, MarginX, 560, MarginX + ContentW, 560);
+                gfx.DrawString($"MiniRBAC · {_orgName} · Báo cáo Kiểm toán Phân quyền (NĐ 13/2023/NĐ-CP)",
+                    _fontCell, _mutedBrush, MarginX, 574);
+                gfx.DrawString($"Trang {i + 1} / {total}", _fontCell, _mutedBrush,
+                    new XRect(MarginX, 566, ContentW, 14), XStringFormats.TopRight);
+                gfx.Dispose();
+            }
+        }
     }
 }

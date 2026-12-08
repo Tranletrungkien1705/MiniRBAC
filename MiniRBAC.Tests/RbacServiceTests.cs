@@ -20,7 +20,8 @@ public class RbacServiceTests
         return (db, new RbacService(db, tenant), conn);
     }
 
-    private static JsonElement ToJson(object obj) => JsonSerializer.SerializeToElement(obj);
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private static JsonElement ToJson(object obj) => JsonSerializer.SerializeToElement(obj, WebJson);
 
     [Fact]
     public async Task Role_Permission_Grant_Assign_Check_Workflow()
@@ -101,6 +102,158 @@ public class RbacServiceTests
 
             var chk = ToJson(await svc.CheckAsync("temp@vinacore.vn", "VEHICLE.VIEW", "test"));
             Assert.False(chk.GetProperty("allowed").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task JitAccessRequest_FullLifecycle_And_AutoExpiration()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var created = ToJson(await svc.CreateAccessRequestAsync(
+                new AccessRequestCreateDto("khanh.bui@vinacore.vn", "PO_APPROVER", "SR_HANOI", 4, "Cần duyệt đơn khẩn cấp"),
+                "khanh.bui@vinacore.vn"));
+            var reqId = created.GetProperty("request").GetProperty("id").GetInt64();
+            Assert.Equal("Requested", created.GetProperty("request").GetProperty("status").GetString());
+
+            var m = ToJson(await svc.AdvanceAccessRequestAsync(reqId, new AccessRequestActionDto("MANAGER_APPROVE"), "sales@minisso.dev"));
+            Assert.Equal("ManagerApproved", m.GetProperty("status").GetString());
+
+            var s = ToJson(await svc.AdvanceAccessRequestAsync(reqId, new AccessRequestActionDto("SECURITY_APPROVE"), "admin@minisso.dev"));
+            Assert.Equal("SecurityApproved", s.GetProperty("status").GetString());
+
+            var p = ToJson(await svc.AdvanceAccessRequestAsync(reqId, new AccessRequestActionDto("PROVISION"), "admin@minisso.dev"));
+            Assert.Equal("Provisioned", p.GetProperty("status").GetString());
+            Assert.True(p.GetProperty("expiresAtUtc").ValueKind != JsonValueKind.Null);
+
+            var chkActive = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "PO.APPROVE", "test"));
+            Assert.True(chkActive.GetProperty("allowed").GetBoolean());
+
+            // Simulate time passing beyond JIT expiration
+            var expiredCount = await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(6));
+            Assert.True(expiredCount >= 1);
+
+            var chkExpired = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "PO.APPROVE", "test"));
+            Assert.False(chkExpired.GetProperty("allowed").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task SodConflictDetector_DetectsToxicCombos_And_ClearsOnUnassign()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var scan = ToJson(await svc.ScanSodViolationsAsync());
+            Assert.True(scan.GetProperty("totalViolations").GetInt32() >= 1);
+            var items = scan.GetProperty("items").EnumerateArray().ToList();
+            Assert.Contains(items, x => x.GetProperty("ruleCode").GetString() == "SOD-PO-01"
+                                     && x.GetProperty("userKey").GetString() == "binh.tran@vinacore.vn");
+
+            await svc.UnassignAsync("binh.tran@vinacore.vn", "PO_APPROVER", "admin@minisso.dev");
+            var rescan = ToJson(await svc.ScanSodViolationsAsync());
+            var remaining = rescan.GetProperty("items").EnumerateArray().ToList();
+            Assert.DoesNotContain(remaining, x => x.GetProperty("ruleCode").GetString() == "SOD-PO-01"
+                                               && x.GetProperty("userKey").GetString() == "binh.tran@vinacore.vn");
+        }
+    }
+
+    [Fact]
+    public async Task PolicyEvaluator_EnforcesAbacExplicitDeny_AntiSelfApprove_And_Scope()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            // Explicit DENY for DEALER on HR.*
+            await svc.GrantAsync("DEALER", "HR.LEAVE.APPROVE", "admin@minisso.dev");
+            var dealerHr = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("dealer@minisso.dev", "HR.LEAVE.APPROVE", "SR_HANOI", 0, "10.0.0.1", 10, null, true),
+                "tester"));
+            Assert.False(dealerHr.GetProperty("allowed").GetBoolean());
+            Assert.StartsWith("EXPLICIT_DENY", dealerHr.GetProperty("reasonCode").GetString());
+
+            // Anti-self-approval
+            var selfApprove = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("sales@minisso.dev", "SALES.ORDER.APPROVE", "REG_NORTH", 50_000_000m, "10.0.0.1", 10, "sales@minisso.dev", true),
+                "tester"));
+            Assert.False(selfApprove.GetProperty("allowed").GetBoolean());
+            Assert.StartsWith("ABAC_SELF_APPROVE", selfApprove.GetProperty("reasonCode").GetString());
+
+            // Out of OrgScope
+            var outScope = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("dung.pham@vinacore.vn", "SERVICE.RO.CLOSE", "WH_BINHDUONG", 10_000_000m, "10.0.0.1", 10, "other@vinacore.vn", true),
+                "tester"));
+            Assert.False(outScope.GetProperty("allowed").GetBoolean());
+            Assert.Equal("OUT_OF_SCOPE", outScope.GetProperty("reasonCode").GetString());
+
+            // Valid context within scope & office hours
+            var ok = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("dung.pham@vinacore.vn", "SERVICE.RO.CLOSE", "SR_HANOI", 10_000_000m, "10.0.0.1", 10, "other@vinacore.vn", true),
+                "tester"));
+            Assert.True(ok.GetProperty("allowed").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task RoleHierarchyCycle_IsRejected()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            await svc.UpsertRoleAsync(new RoleUpsertDto("ROLE_A", "Role A", ParentRoleCode: "ROLE_B"), "admin");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.UpsertRoleAsync(new RoleUpsertDto("ROLE_B", "Role B", ParentRoleCode: "ROLE_A"), "admin"));
+        }
+    }
+
+    [Fact]
+    public async Task QuarterlyRecertification_CertifyAndRevoke_And_AuditChainIntegrity()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var detail = ToJson(await svc.CreateReviewCampaignAsync(
+                new ReviewCampaignCreateDto("REC-TEST-Q1", "Rà soát Q1", "Q1-2027", "All", 7),
+                "hanh.vu@vinacore.vn"));
+            var campId = detail.GetProperty("campaign").GetProperty("id").GetInt64();
+            var firstItem = detail.GetProperty("items").EnumerateArray().First();
+            var itemId = firstItem.GetProperty("id").GetInt64();
+
+            await svc.DecideReviewItemAsync(campId, new ReviewItemDecisionDto(itemId, "CERTIFY", "Hợp lệ"), "hanh.vu@vinacore.vn");
+            var completed = ToJson((await svc.CompleteReviewCampaignAsync(campId, "hanh.vu@vinacore.vn"))!);
+            Assert.Contains(completed.GetProperty("campaign").GetProperty("status").GetString(), new[] { "COMPLETED", "CLOSED_WITH_AUTO_REVOKE" });
+
+            var chain = ToJson(await svc.VerifyAuditChainAsync());
+            Assert.True(chain.GetProperty("valid").GetBoolean());
+            Assert.Equal("VALID", chain.GetProperty("status").GetString());
+
+            // Tamper with an audit log row and confirm detection
+            var logRow = await db.AuditLogs.OrderByDescending(a => a.Id).FirstAsync();
+            logRow.Detail = "TAMPERED_BY_ATTACKER";
+            await db.SaveChangesAsync();
+
+            var broken = ToJson(await svc.VerifyAuditChainAsync());
+            Assert.False(broken.GetProperty("valid").GetBoolean());
+            Assert.StartsWith("TAMPER_DETECTED", broken.GetProperty("status").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task BiReportSummary_And_MasterPagination_Work()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var bi = ToJson(await svc.GetBiReportSummaryAsync());
+            Assert.True(bi.GetProperty("leastPrivilegeCoveragePct").GetDouble() >= 0);
+            Assert.True(bi.GetProperty("activeSodViolationsCount").GetInt32() >= 1);
+            Assert.True(bi.GetProperty("roleDistribution").GetArrayLength() >= 8);
+
+            var pagedPerms = ToJson(await svc.ListPermissionsPagedAsync(null, null, null, 1, 15));
+            Assert.Equal(15, pagedPerms.GetProperty("pageSize").GetInt32());
+            Assert.True(pagedPerms.GetProperty("total").GetInt32() >= 28);
+            Assert.Equal(15, pagedPerms.GetProperty("items").GetArrayLength());
         }
     }
 }
