@@ -288,14 +288,14 @@ public class RbacServiceTests
             var l2 = ToJson(await svc.ApproveBreakGlassL2Async(bgId, new BreakGlassApproveDto("Security L2"), "admin@minisso.dev"));
             Assert.Equal("ACTIVE_EMERGENCY", l2.GetProperty("status").GetString());
 
-            var chkDuring = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", "tester"));
+            var chkDuring = ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", HourVn: 10), "tester"));
             Assert.True(chkDuring.GetProperty("allowed").GetBoolean());
 
             // Advance past expiry -> moves to POST_REVIEW_PENDING and revokes role
             var expired = await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(3));
             Assert.True(expired >= 1);
 
-            var chkAfter = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", "tester"));
+            var chkAfter = ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", HourVn: 10), "tester"));
             Assert.False(chkAfter.GetProperty("allowed").GetBoolean());
 
             // Post-mortem review required & transitions to AUDITED_CLOSED
@@ -340,7 +340,7 @@ public class RbacServiceTests
         var (db, svc, conn) = await NewSvc();
         using (conn)
         {
-            var expectedAdmins = new[] { "kientlt59@mmail.com", "tltkien1705@gmail.com", "vun75584@gmail.com" };
+            var expectedAdmins = new[] { "kientlt59@mmail.com", "kientlt59@gmail.com", "tltkien1705@gmail.com", "vun75584@gmail.com" };
             foreach (var email in expectedAdmins)
             {
                 var idUser = await db.IdentityUsers.FirstOrDefaultAsync(u => u.OrgId == TenantContext.DefaultOrgId && u.UserKey == email);

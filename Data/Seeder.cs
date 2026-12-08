@@ -646,6 +646,7 @@ public static class Seeder
         var admins = new (string Email, string EmpCode, string FullName)[]
         {
             ("kientlt59@mmail.com", "VC-9001", "Kien Admin"),
+            ("kientlt59@gmail.com", "VC-9004", "Kien Admin (Gmail)"),
             ("tltkien1705@gmail.com", "VC-9002", "Kien TLT Admin"),
             ("vun75584@gmail.com", "VC-9003", "Vu Admin")
         };
