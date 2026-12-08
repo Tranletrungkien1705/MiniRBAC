@@ -11,6 +11,7 @@ public interface IRbacExportService
 {
     Task<(string FileName, byte[] Content)> ExportRbacExcelAsync(CancellationToken ct = default);
     Task<(string FileName, byte[] Content)> ExportRbacMatrixPdfAsync(CancellationToken ct = default);
+    Task<(string FileName, byte[] Content)?> ExportCampaignAuditPdfAsync(long campaignId, CancellationToken ct = default);
 }
 
 internal sealed class UnicodeFontResolver : IFontResolver
@@ -290,6 +291,84 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             wsSod.Cell(row, 7).Value = rq.SodConflictSummary ?? "Không xung đột";
         }
 
+        // Sheet 6: Break-Glass Khẩn cấp & SoD Risk Heatmap theo Đơn vị
+        var breakGlassList = await db.BreakGlassSessions.Where(b => b.OrgId == Org).OrderByDescending(b => b.Id).ToListAsync(ct);
+        var scopeUnits = await db.OrgScopeUnits.Where(u => u.OrgId == Org && u.IsActive).OrderBy(u => u.MaterializedPath).ToListAsync(ct);
+        var idUsers = await db.IdentityUsers.Where(u => u.OrgId == Org).ToListAsync(ct);
+        var idDepts = idUsers.ToDictionary(u => u.UserKey, u => u.DepartmentUnitCode ?? "COMP_VN", StringComparer.OrdinalIgnoreCase);
+
+        var wsBg = wb.Worksheets.Add("Break-Glass & Heatmap");
+        var bgHeaders = new (string Title, double Width)[]
+        {
+            ("Mã phiên BG", 18),
+            ("Nhân sự nhận quyền", 28),
+            ("Vai trò", 16),
+            ("Ticket sự cố", 15),
+            ("Thời hạn (phút)", 16),
+            ("Trạng thái", 22),
+            ("L1 / L2 Duyệt", 32),
+            ("Hậu kiểm", 22)
+        };
+        StyleHeaderRow(wsBg, bgHeaders);
+        for (int i = 0; i < breakGlassList.Count; i++)
+        {
+            var bg = breakGlassList[i];
+            int row = i + 2;
+            wsBg.Cell(row, 1).Value = bg.SessionNo;
+            wsBg.Cell(row, 2).Value = bg.UserKey;
+            wsBg.Cell(row, 3).Value = bg.RoleCode;
+            wsBg.Cell(row, 4).Value = bg.IncidentTicketNo;
+            wsBg.Cell(row, 5).Value = bg.DurationMinutes;
+            wsBg.Cell(row, 6).Value = bg.Status;
+            wsBg.Cell(row, 7).Value = $"{bg.FirstApprover ?? "—"} / {bg.SecondApprover ?? "—"}";
+            wsBg.Cell(row, 8).Value = bg.PostReviewStatus ?? "Chờ hậu kiểm";
+        }
+
+        int hmStart = breakGlassList.Count + 4;
+        wsBg.Cell(hmStart, 1).Value = "SOD RISK HEATMAP THEO ĐƠN VỊ (ZERO-TRUST)";
+        wsBg.Cell(hmStart, 1).Style.Font.Bold = true;
+        var hmCols = new[] { "Mã đơn vị", "Tên đơn vị", "Nhân sự", "CRITICAL", "HIGH", "MEDIUM", "Điểm rủi ro" };
+        for (int c = 0; c < hmCols.Length; c++)
+        {
+            var cell = wsBg.Cell(hmStart + 1, c + 1);
+            cell.Value = hmCols[c];
+            cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#0F766E");
+            cell.Style.Font.FontColor = XLColor.White;
+            cell.Style.Font.Bold = true;
+        }
+        var userPermCache = assignments.GroupBy(a => a.UserKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => grants.Where(rp => g.Select(x => x.RoleCode).Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase)).Select(rp => rp.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < scopeUnits.Count; i++)
+        {
+            var unit = scopeUnits[i];
+            var unitUsers = assignments
+                .Where(a => string.Equals(a.ScopeUnitCode ?? (idDepts.TryGetValue(a.UserKey, out var d) ? d : "COMP_VN"), unit.UnitCode, StringComparison.OrdinalIgnoreCase))
+                .Select(a => a.UserKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            int crit = 0, high = 0, med = 0;
+            foreach (var uk in unitUsers)
+            {
+                if (!userPermCache.TryGetValue(uk, out var pset)) continue;
+                foreach (var rule in sodRules)
+                {
+                    if (pset.Contains(rule.LeftCode) && pset.Contains(rule.RightCode))
+                    {
+                        if (rule.Severity == "CRITICAL") crit++;
+                        else if (rule.Severity == "HIGH") high++;
+                        else med++;
+                    }
+                }
+            }
+            int row = hmStart + 2 + i;
+            wsBg.Cell(row, 1).Value = unit.UnitCode;
+            wsBg.Cell(row, 2).Value = unit.UnitName;
+            wsBg.Cell(row, 3).Value = unitUsers.Count;
+            wsBg.Cell(row, 4).Value = crit;
+            wsBg.Cell(row, 5).Value = high;
+            wsBg.Cell(row, 6).Value = med;
+            wsBg.Cell(row, 7).Value = crit * 10 + high * 5 + med * 2;
+        }
+
         using var ms = new MemoryStream();
         wb.SaveAs(ms);
         return ($"minirbac-phan-quyen-{DateTime.Now:yyyyMMdd}.xlsx", ms.ToArray());
@@ -421,12 +500,85 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             compact: true
         );
 
+        // Section 5: Break-Glass Emergency Elevation Summary
+        var breakGlassRows = await db.BreakGlassSessions.Where(b => b.OrgId == Org).OrderByDescending(b => b.Id).Take(20).ToListAsync(ct);
+        writer.DrawSectionTitle($"5. Giám sát Phiên Khẩn cấp Break-Glass ({breakGlassRows.Count} phiên)");
+        writer.DrawTable(
+            new[] { ("Mã phiên", 95.0), ("Nhân sự", 145.0), ("Vai trò", 90.0), ("Ticket", 75.0), ("L1 / L2 Duyệt", 165.0), ("Trạng thái", 105.0), ("Hậu kiểm", 65.0) },
+            breakGlassRows.Select(b => new[]
+            {
+                b.SessionNo,
+                Truncate(b.UserKey, 24),
+                b.RoleCode,
+                b.IncidentTicketNo,
+                Truncate($"{b.FirstApprover ?? "—"} / {b.SecondApprover ?? "—"}", 28),
+                b.Status,
+                b.PostReviewStatus ?? "Chờ"
+            }).ToList(),
+            compact: true
+        );
+
         writer.DrawSignOffBlock();
         writer.FinishFooters();
 
         using var ms = new MemoryStream();
         doc.Save(ms, false);
         return ($"minirbac-audit-matrix-{DateTime.Now:yyyyMMdd}.pdf", ms.ToArray());
+    }
+
+    public async Task<(string FileName, byte[] Content)?> ExportCampaignAuditPdfAsync(long campaignId, CancellationToken ct = default)
+    {
+        UnicodeFontResolver.EnsureRegistered();
+        var camp = await db.AccessReviewCampaigns.FirstOrDefaultAsync(c => c.OrgId == Org && c.Id == campaignId, ct);
+        if (camp is null) return null;
+
+        var orgName = await db.Orgs.Where(o => o.Id == Org).Select(o => o.Name).FirstOrDefaultAsync(ct) ?? "MiniRBAC";
+        var items = await db.AccessReviewItems.Where(i => i.OrgId == Org && i.CampaignId == campaignId)
+            .OrderBy(i => i.UserKey).ThenBy(i => i.RoleCode).ToListAsync(ct);
+
+        int decided = items.Count(i => i.Decision != "PENDING");
+        double pct = items.Count == 0 ? 100.0 : Math.Round(decided * 100.0 / items.Count, 1);
+
+        using var doc = new PdfDocument();
+        doc.Info.Title = $"Hồ sơ Rà soát Quyền {camp.Code} - {orgName}";
+        doc.Info.Author = "MiniRBAC Governance Engine";
+
+        var writer = new PdfLayoutWriter(doc, orgName);
+        writer.DrawHeader($"HỒ SƠ NGHIỆM THU RÀ SOÁT PHÂN QUYỀN ({camp.Code})",
+            $"{camp.Name} · Quý {camp.Quarter} · Trạng thái: {camp.Status}");
+
+        writer.DrawKpiStrip(new[]
+        {
+            ("Tiến độ", $"{pct}%"),
+            ("Tổng mục", items.Count.ToString()),
+            ("CERTIFY", items.Count(i => i.Decision == "CERTIFY").ToString()),
+            ("REVOKE", items.Count(i => i.Decision == "REVOKE").ToString()),
+            ("ESCALATE", items.Count(i => i.Decision == "ESCALATE").ToString())
+        });
+
+        writer.DrawSectionTitle("Chi tiết Quyết định Rà soát & Tách bạch Nhiệm vụ (SoD)");
+        writer.DrawTable(
+            new[] { ("STT", 30.0), ("Nhân sự", 160.0), ("Vai trò", 90.0), ("Rủi ro", 65.0), ("SoD", 55.0), ("Quyết định", 75.0), ("Người duyệt / Chuyển cấp", 145.0), ("Ghi chú", 120.0) },
+            items.Select((it, idx) => new[]
+            {
+                (idx + 1).ToString(),
+                Truncate(it.UserKey, 26),
+                it.RoleCode,
+                it.RiskLevel,
+                it.HasSodConflict ? "CÓ SoD" : "Sạch",
+                it.Decision,
+                Truncate(it.Decision == "ESCALATE" ? $"↗ {it.EscalateToUserKey ?? "Admin"}" : (it.DecidedBy ?? "Chờ duyệt"), 24),
+                Truncate(it.ReviewerComment ?? "—", 22)
+            }).ToList(),
+            compact: true
+        );
+
+        writer.DrawSignOffBlock();
+        writer.FinishFooters();
+
+        using var ms = new MemoryStream();
+        doc.Save(ms, false);
+        return ($"minirbac-recertification-{camp.Code.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd}.pdf", ms.ToArray());
     }
 
     private static string Truncate(string? s, int max)

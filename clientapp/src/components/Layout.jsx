@@ -9,10 +9,11 @@ const NAV_GROUPS = [
       { to: '/', label: 'Tổng quan An ninh', end: true },
       { to: '/matrix', label: 'Ma trận Phân quyền' },
       { to: '/access-requests', label: 'Yêu cầu Truy cập & JIT' },
+      { to: '/break-glass', label: 'Khẩn cấp Break-Glass' },
       { to: '/sod-detector', label: 'Phát hiện Xung đột SoD' },
-      { to: '/policy-evaluator', label: 'Kiểm tra Chính sách' },
+      { to: '/policy-evaluator', label: 'Mô phỏng ABAC & What-If' },
       { to: '/recertification', label: 'Rà soát Định kỳ Theo Quý' },
-      { to: '/reports', label: 'Báo cáo BI & Tuân thủ' },
+      { to: '/reports', label: 'Zero-Trust & SoD Heatmap BI' },
       { to: '/audit-logs', label: 'Nhật ký Bất biến' }
     ]
   },
@@ -43,6 +44,7 @@ export function Layout({
 }) {
   const [navQuery, setNavQuery] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const filteredGroups = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -67,13 +69,29 @@ export function Layout({
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {mobileNavOpen && (
+        <div
+          className="mobile-nav-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      <aside className={`sidebar${mobileNavOpen ? ' mobile-open' : ''}`} aria-label="Điều hướng chính">
         <div className="brand">
           <div className="brand-badge">RB</div>
-          <div>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <div className="brand-title">MiniRBAC</div>
-            <div className="brand-sub">Zero-Trust · SoD · IGA</div>
+            <div className="brand-sub">Zero-Trust · SoD · Break-Glass</div>
           </div>
+          <button
+            type="button"
+            className="sidebar-close"
+            aria-label="Đóng menu"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            ✕
+          </button>
         </div>
 
         <div className="sidebar-filter">
@@ -93,6 +111,7 @@ export function Layout({
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                onClick={() => setMobileNavOpen(false)}
                 className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
               >
                 <span>{item.label}</span>
@@ -105,10 +124,19 @@ export function Layout({
       <div className="main-col">
         <header className="topbar">
           <div className="topbar-left">
+            <button
+              type="button"
+              className="vc-hamburger-btn"
+              aria-label="Mở menu"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen((v) => !v)}
+            >
+              ☰
+            </button>
             <h1 className="topbar-title">{pageTitle}</h1>
             {orgs?.length > 0 && (
               <select
-                className="select"
+                className="select topbar-org-select"
                 aria-label="Chọn tổ chức"
                 value={currentOrgId || ''}
                 onChange={(e) => onSwitchOrg?.(e.target.value)}

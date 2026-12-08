@@ -55,13 +55,24 @@ export function RecertificationPage({ onNotify }) {
   };
 
   const decideItem = async (itemId, decision) => {
-    const comment = decision === 'REVOKE'
-      ? (window.prompt('Ghi chú lý do thu hồi quyền:') || 'Không còn nhu cầu sử dụng')
-      : 'Đã xác nhận đúng nhiệm vụ hiện tại';
+    let comment = 'Đã xác nhận đúng nhiệm vụ hiện tại';
+    let escalateToUserKey = null;
+
+    if (decision === 'REVOKE') {
+      const input = window.prompt('Ghi chú lý do thu hồi quyền:', 'Không còn nhu cầu sử dụng');
+      if (input === null) return;
+      comment = input || 'Không còn nhu cầu sử dụng';
+    } else if (decision === 'ESCALATE') {
+      const target = window.prompt('Chuyển cấp thẩm định tới (Email Quản lý / DPO):', 'admin@minisso.dev');
+      if (target === null) return;
+      escalateToUserKey = target.trim() || 'admin@minisso.dev';
+      comment = `Chuyển cấp thẩm định lên ${escalateToUserKey} do có rủi ro cao/SoD`;
+    }
+
     try {
       await apiFetch(`/api/v1/reviews/campaigns/${selectedId}/decide`, {
         method: 'POST',
-        body: JSON.stringify({ itemId, decision, comment })
+        body: JSON.stringify({ itemId, decision, comment, escalateToUserKey })
       });
       onNotify?.(`Đã ghi nhận quyết định ${decision}`);
       await loadDetail(selectedId);
@@ -83,14 +94,26 @@ export function RecertificationPage({ onNotify }) {
     }
   };
 
+  const downloadCampaignPdf = async (camp) => {
+    try {
+      await downloadBinary(
+        `/api/v1/reviews/campaigns/${camp.id}/evidence.pdf`,
+        `minirbac-recertification-${(camp.code || 'campaign').toLowerCase()}.pdf`
+      );
+      onNotify?.(`Đã xuất PDF Nghiệm thu Chiến dịch ${camp.code}`);
+    } catch (err) {
+      onNotify?.(err.message, true);
+    }
+  };
+
   return (
     <div>
       <div className="card">
         <div className="card-header">
-          <h2 className="card-title">Chiến dịch Rà soát Phân quyền Định kỳ Theo Quý (Access Recertification)</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel</button>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF</button>
+          <h2 className="card-title">Chiến dịch Rà soát Phân quyền Định kỳ (Q1–Q4 Access Recertification)</h2>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel (.xlsx)</button>
+            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF Tổng</button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>+ Tạo Chiến dịch Quý</button>
           </div>
         </div>
@@ -103,7 +126,7 @@ export function RecertificationPage({ onNotify }) {
                 <th>Tên chiến dịch</th>
                 <th>Quý</th>
                 <th>Tiến độ hoàn tất</th>
-                <th>Xác nhận / Thu hồi</th>
+                <th>Kết quả Thẩm định</th>
                 <th>Trạng thái</th>
                 <th>Thao tác</th>
               </tr>
@@ -114,16 +137,23 @@ export function RecertificationPage({ onNotify }) {
                   <td className="mono" style={{ fontWeight: 700 }}>{c.code}</td>
                   <td>{c.name}</td>
                   <td><span className="badge badge-blue">{c.quarter}</span></td>
-                  <td>
-                    <div style={{ fontWeight: 700 }}>{c.completionPct}% ({c.decidedItems}/{c.totalItems})</div>
+                  <td style={{ minWidth: 160 }}>
+                    <div style={{ fontWeight: 700, marginBottom: 4 }}>{c.completionPct}% ({c.decidedItems}/{c.totalItems})</div>
+                    <div style={{ height: 6, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden' }}>
+                      <div style={{ width: `${Math.min(100, c.completionPct || 0)}%`, height: '100%', background: '#0f766e' }} />
+                    </div>
                   </td>
                   <td>
                     <span className="badge badge-green">CERTIFY: {c.certifiedCount}</span>{' '}
-                    <span className="badge badge-red">REVOKE: {c.revokedCount}</span>
+                    <span className="badge badge-red">REVOKE: {c.revokedCount}</span>{' '}
+                    <span className="badge badge-amber">ESCALATE: {c.escalatedCount || 0}</span>
                   </td>
                   <td><span className={`badge ${c.status === 'IN_PROGRESS' ? 'badge-amber' : 'badge-teal'}`}>{c.status}</span></td>
                   <td>
-                    <button type="button" className="btn btn-sm" onClick={() => setSelectedId(c.id)}>Xem chi tiết</button>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-sm" onClick={() => setSelectedId(c.id)}>Xem chi tiết</button>
+                      <button type="button" className="btn btn-sm btn-outline-teal" onClick={() => downloadCampaignPdf(c)}>PDF Kiểm toán</button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -141,11 +171,16 @@ export function RecertificationPage({ onNotify }) {
                 Trạng thái: {detail.campaign.status} · Hạn chót: {new Date(detail.campaign.dueDateUtc).toLocaleDateString('vi-VN')}
               </div>
             </div>
-            {detail.campaign.status === 'IN_PROGRESS' && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={completeCampaign}>
-                Đóng Chiến dịch & Thu hồi Mục Quá hạn
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadCampaignPdf(detail.campaign)}>
+                Xuất PDF Nghiệm thu Chiến dịch
               </button>
-            )}
+              {detail.campaign.status === 'IN_PROGRESS' && (
+                <button type="button" className="btn btn-primary btn-sm" onClick={completeCampaign}>
+                  Đóng Chiến dịch &amp; Thu hồi Mục Quá hạn
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="table-wrap">
@@ -157,7 +192,7 @@ export function RecertificationPage({ onNotify }) {
                   <th>Mức rủi ro</th>
                   <th>Cảnh báo SoD</th>
                   <th>Quyết định</th>
-                  <th>Người duyệt / Ghi chú</th>
+                  <th>Người duyệt / Chuyển cấp</th>
                   <th>Thao tác Rà soát</th>
                 </tr>
               </thead>
@@ -173,18 +208,30 @@ export function RecertificationPage({ onNotify }) {
                     </td>
                     <td>{it.hasSodConflict ? <span className="badge badge-red">Có SoD</span> : <span className="badge badge-green">Sạch</span>}</td>
                     <td>
-                      <span className={`badge ${it.decision === 'CERTIFY' ? 'badge-green' : it.decision === 'REVOKE' ? 'badge-red' : 'badge-amber'}`}>
+                      <span className={`badge ${
+                        it.decision === 'CERTIFY' ? 'badge-green'
+                          : it.decision === 'REVOKE' ? 'badge-red'
+                            : it.decision === 'ESCALATE' ? 'badge-blue'
+                              : 'badge-amber'
+                      }`}>
                         {it.decision}
                       </span>
                     </td>
                     <td style={{ fontSize: 12 }}>
-                      {it.decidedBy ? `${it.decidedBy}: ${it.reviewerComment || ''}` : 'Chờ thẩm định'}
+                      {it.decision === 'ESCALATE' && it.escalateToUserKey ? (
+                        <div><strong>↗ {it.escalateToUserKey}</strong> ({it.decidedBy})</div>
+                      ) : it.decidedBy ? (
+                        <div>{it.decidedBy}: {it.reviewerComment || ''}</div>
+                      ) : (
+                        'Chờ thẩm định'
+                      )}
                     </td>
                     <td>
                       {detail.campaign.status === 'IN_PROGRESS' && (
-                        <div style={{ display: 'flex', gap: 6 }}>
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                           <button type="button" className="btn btn-sm btn-primary" onClick={() => decideItem(it.id, 'CERTIFY')}>Giữ quyền</button>
                           <button type="button" className="btn btn-sm btn-danger" onClick={() => decideItem(it.id, 'REVOKE')}>Thu hồi</button>
+                          <button type="button" className="btn btn-sm" onClick={() => decideItem(it.id, 'ESCALATE')}>Chuyển cấp</button>
                         </div>
                       )}
                     </td>
@@ -197,8 +244,8 @@ export function RecertificationPage({ onNotify }) {
       )}
 
       {showCreate && (
-        <div className="modal-backdrop">
-          <div className="modal-card">
+        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ marginTop: 0 }}>Khởi tạo Chiến dịch Rà soát Quyền Theo Quý</h3>
             <form onSubmit={createCampaign} className="form-grid">
               <div className="form-field">
@@ -206,7 +253,7 @@ export function RecertificationPage({ onNotify }) {
                 <input className="input" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="REC-Q1-2027" />
               </div>
               <div className="form-field">
-                <label>Quý kiểm toán</label>
+                <label>Quý kiểm toán (Q1–Q4)</label>
                 <input className="input" required value={form.quarter} onChange={(e) => setForm({ ...form, quarter: e.target.value })} />
               </div>
               <div className="form-field full">
@@ -223,7 +270,7 @@ export function RecertificationPage({ onNotify }) {
               </div>
               <div className="form-field full" style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
                 <button type="button" className="btn" onClick={() => setShowCreate(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary">Khởi tạo & Chụp danh sách</button>
+                <button type="submit" className="btn btn-primary">Khởi tạo &amp; Chụp danh sách</button>
               </div>
             </form>
           </div>

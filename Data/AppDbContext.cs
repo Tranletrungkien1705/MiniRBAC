@@ -18,6 +18,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> opt) : DbContext
     public DbSet<AccessReviewCampaign> AccessReviewCampaigns => Set<AccessReviewCampaign>();
     public DbSet<AccessReviewItem> AccessReviewItems => Set<AccessReviewItem>();
     public DbSet<AbacPolicyRule> AbacPolicyRules => Set<AbacPolicyRule>();
+    public DbSet<BreakGlassSession> BreakGlassSessions => Set<BreakGlassSession>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -34,5 +35,6 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> opt) : DbContext
         b.Entity<AccessReviewCampaign>().HasIndex(x => new { x.OrgId, x.Code }).IsUnique();
         b.Entity<AccessReviewItem>().HasIndex(x => new { x.OrgId, x.CampaignId, x.UserKey, x.RoleCode });
         b.Entity<AbacPolicyRule>().HasIndex(x => new { x.OrgId, x.PolicyCode }).IsUnique();
+        b.Entity<BreakGlassSession>().HasIndex(x => new { x.OrgId, x.SessionNo }).IsUnique();
     }
 }

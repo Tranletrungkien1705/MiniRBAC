@@ -95,7 +95,9 @@ public record PolicyCheckRequest(
     string? IpAddress = null,
     int? HourVn = null,
     string? ResourceOwner = null,
-    bool? MfaVerified = null);
+    bool? MfaVerified = null,
+    string? SimulatedRoleCode = null,
+    bool DryRun = false);
 
 public record AccessRequestCreateDto(
     string TargetUserKey,
@@ -106,7 +108,10 @@ public record AccessRequestCreateDto(
 
 public record AccessRequestActionDto(string Action, string? Comment = null);
 public record ReviewCampaignCreateDto(string? Code, string Name, string Quarter, string? ScopeFilter = null, int DueDays = 14);
-public record ReviewItemDecisionDto(long ItemId, string Decision, string? Comment = null);
+public record ReviewItemDecisionDto(long ItemId, string Decision, string? Comment = null, string? EscalateToUserKey = null);
+public record BreakGlassCreateDto(string UserKey, string RoleCode, string? ScopeUnitCode = null, string IncidentTicketNo = "", string Reason = "", int DurationMinutes = 120);
+public record BreakGlassApproveDto(string? Comment = null, string? CoApproverUserKey = null);
+public record BreakGlassPostReviewDto(string PostReviewStatus, string PostReviewNotes);
 public record OrgUpsertDto(
     string? OrgCode,
     string Name,
@@ -182,6 +187,14 @@ public interface IRbacService
     Task<object> CreateReviewCampaignAsync(ReviewCampaignCreateDto dto, string actor);
     Task<object?> DecideReviewItemAsync(long campaignId, ReviewItemDecisionDto dto, string actor);
     Task<object?> CompleteReviewCampaignAsync(long campaignId, string actor);
+
+    // Break-Glass Emergency Elevation (2-4h, Dual Approval & Mandatory Post-Mortem)
+    Task<object> ListBreakGlassAsync(string? status = null, string? q = null, int page = 1, int pageSize = 15);
+    Task<object> RequestBreakGlassAsync(BreakGlassCreateDto dto, string requester);
+    Task<object> ApproveBreakGlassL1Async(long id, BreakGlassApproveDto? dto, string actor);
+    Task<object> ApproveBreakGlassL2Async(long id, BreakGlassApproveDto? dto, string actor);
+    Task<object> RevokeBreakGlassAsync(long id, string? reason, string actor);
+    Task<object> PostReviewBreakGlassAsync(long id, BreakGlassPostReviewDto dto, string actor);
 
     // Orgs / Tenants (Safe masked keys)
     Task<object> ListOrgsPagedAsync(string? q = null, int page = 1, int pageSize = 15);
@@ -1071,7 +1084,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     {
         var userKey = (req.UserKey ?? "").Trim();
         var permCode = (req.PermissionCode ?? "").Trim().ToUpperInvariant();
+        var simRole = string.IsNullOrWhiteSpace(req.SimulatedRoleCode) ? null : req.SimulatedRoleCode.Trim().ToUpperInvariant();
+        var effectiveWriteAudit = writeAudit && !req.DryRun;
         var steps = new List<object>();
+        var matchedAbac = new List<object>();
 
         var org = await db.Orgs.FirstOrDefaultAsync(o => o.Id == Org);
         var identity = await db.IdentityUsers.FirstOrDefaultAsync(u => u.OrgId == Org && u.UserKey == userKey);
@@ -1081,12 +1097,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         if (org != null && !string.Equals(org.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
         {
             steps.Add(new { layer = "1. Tenant & Subject", passed = false, detail = $"Tổ chức đang ở trạng thái {org.Status}" });
-            return await FinalizeDecisionAsync(userKey, permCode, false, Array.Empty<string>(), Array.Empty<string>(), "TENANT_INACTIVE", steps, actor, writeAudit);
+            return await FinalizeDecisionAsync(userKey, permCode, false, Array.Empty<string>(), Array.Empty<string>(), "TENANT_INACTIVE", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
         }
         if (identity != null && identity.Status is "OFFBOARDED" or "SUSPENDED")
         {
             steps.Add(new { layer = "1. Tenant & Subject", passed = false, detail = $"Tài khoản {userKey} đang ở trạng thái {identity.Status}" });
-            return await FinalizeDecisionAsync(userKey, permCode, false, Array.Empty<string>(), Array.Empty<string>(), "SUBJECT_INACTIVE", steps, actor, writeAudit);
+            return await FinalizeDecisionAsync(userKey, permCode, false, Array.Empty<string>(), Array.Empty<string>(), "SUBJECT_INACTIVE", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
         }
         steps.Add(new { layer = "1. Tenant & Subject", passed = true, detail = $"Chủ thể hợp lệ ({identity?.EmploymentType ?? "FULLTIME"}, MFA={(req.MfaVerified ?? identity?.MfaEnabled ?? true)})" });
 
@@ -1100,25 +1116,30 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 var blockedTypes = rule.RestrictedEmploymentTypes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                 if (blockedTypes.Contains(empType, StringComparer.OrdinalIgnoreCase))
                 {
+                    matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "DENIED" });
                     steps.Add(new { layer = "2. Explicit DENY", passed = false, detail = $"Khớp quy tắc phủ quyết [{rule.PolicyCode}]: {rule.PolicyName}" });
-                    return await FinalizeDecisionAsync(userKey, permCode, false, Array.Empty<string>(), Array.Empty<string>(), $"EXPLICIT_DENY:{rule.PolicyCode}", steps, actor, writeAudit);
+                    return await FinalizeDecisionAsync(userKey, permCode, false, Array.Empty<string>(), Array.Empty<string>(), $"EXPLICIT_DENY:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
                 }
             }
         }
         steps.Add(new { layer = "2. Explicit DENY", passed = true, detail = "Không vi phạm chính sách DENY tuyệt đối" });
 
-        // Layer 3: Active Roles + Hierarchy + JIT
+        // Layer 3: Active Roles + Hierarchy + JIT + Optional What-If Role
         var activeAssignments = await GetActiveUserRolesAsync(userKey);
         var directRoles = activeAssignments.Select(x => x.RoleCode).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+        if (!string.IsNullOrWhiteSpace(simRole) && !directRoles.Contains(simRole, StringComparer.OrdinalIgnoreCase))
+        {
+            directRoles.Add(simRole);
+        }
         var effectiveRoles = directRoles.Count == 0 ? new List<string>() : await ExpandRoleHierarchyAsync(directRoles);
         var hasRbacGrant = effectiveRoles.Count > 0 && await db.RolePermissions.AnyAsync(x => x.OrgId == Org && effectiveRoles.Contains(x.RoleCode) && x.PermissionCode == permCode);
 
         if (!hasRbacGrant)
         {
             steps.Add(new { layer = "3. RBAC & Hierarchy + JIT", passed = false, detail = $"Mô hình Zero-Trust ALLOW: các vai trò [{string.Join(", ", effectiveRoles)}] chưa được cấp {permCode}" });
-            return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, "RBAC_NOT_GRANTED", steps, actor, writeAudit);
+            return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, "RBAC_NOT_GRANTED", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
         }
-        steps.Add(new { layer = "3. RBAC & Hierarchy + JIT", passed = true, detail = $"Khớp quyền qua vai trò [{string.Join(", ", effectiveRoles)}]" });
+        steps.Add(new { layer = "3. RBAC & Hierarchy + JIT", passed = true, detail = simRole != null ? $"Khớp quyền qua vai trò [{string.Join(", ", effectiveRoles)}] (What-If: +{simRole})" : $"Khớp quyền qua vai trò [{string.Join(", ", effectiveRoles)}]" });
 
         // Layer 4: OrgScope check
         if (perm?.RequiresScope == true && !string.IsNullOrWhiteSpace(req.ResourceScope))
@@ -1131,11 +1152,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 if (string.IsNullOrWhiteSpace(a.ScopeUnitCode) || a.ScopeUnitCode == "COMP_VN") return true;
                 if (string.Equals(a.ScopeUnitCode, reqScope, StringComparison.OrdinalIgnoreCase)) return true;
                 return units.TryGetValue(a.ScopeUnitCode, out var ap) && targetPath.StartsWith(ap, StringComparison.OrdinalIgnoreCase);
-            });
+            }) || (simRole != null && string.IsNullOrWhiteSpace(activeAssignments.FirstOrDefault()?.ScopeUnitCode));
             if (!scopeMatched)
             {
                 steps.Add(new { layer = "4. OrgScope Data Boundary", passed = false, detail = $"Phạm vi tài nguyên '{reqScope}' nằm ngoài đơn vị được gán" });
-                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, "OUT_OF_SCOPE", steps, actor, writeAudit);
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, "OUT_OF_SCOPE", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             steps.Add(new { layer = "4. OrgScope Data Boundary", passed = true, detail = $"Đạt phạm vi dữ liệu {reqScope}" });
         }
@@ -1152,35 +1173,41 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             if (rule.DenySelfApproval && !string.IsNullOrWhiteSpace(req.ResourceOwner) &&
                 string.Equals(req.ResourceOwner.Trim(), userKey, StringComparison.OrdinalIgnoreCase))
             {
+                matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "FAILED_SELF_APPROVE" });
                 steps.Add(new { layer = "5. ABAC Context", passed = false, detail = $"Vi phạm [{rule.PolicyCode}]: Chống tự phê duyệt giao dịch do chính mình khởi tạo" });
-                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_SELF_APPROVE:{rule.PolicyCode}", steps, actor, writeAudit);
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_SELF_APPROVE:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             if (rule.RequireMfa && !mfaOk)
             {
+                matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "FAILED_MFA" });
                 steps.Add(new { layer = "5. ABAC Context", passed = false, detail = $"Vi phạm [{rule.PolicyCode}]: Yêu cầu xác thực MFA" });
-                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_MFA_REQUIRED:{rule.PolicyCode}", steps, actor, writeAudit);
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_MFA_REQUIRED:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             if (rule.AllowedStartHourVn.HasValue && rule.AllowedEndHourVn.HasValue &&
                 (hourVn < rule.AllowedStartHourVn.Value || hourVn > rule.AllowedEndHourVn.Value))
             {
+                matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "FAILED_OFF_HOURS" });
                 steps.Add(new { layer = "5. ABAC Context", passed = false, detail = $"Vi phạm [{rule.PolicyCode}]: Giờ VN {hourVn}h ngoài khung {rule.AllowedStartHourVn}h-{rule.AllowedEndHourVn}h" });
-                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_OFF_HOURS:{rule.PolicyCode}", steps, actor, writeAudit);
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_OFF_HOURS:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             if (rule.MaxAmountVnd.HasValue && req.AmountVnd.HasValue && req.AmountVnd.Value > rule.MaxAmountVnd.Value)
             {
+                matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "FAILED_AMOUNT_LIMIT" });
                 steps.Add(new { layer = "5. ABAC Context", passed = false, detail = $"Vi phạm [{rule.PolicyCode}]: Số tiền {req.AmountVnd.Value:N0} vượt hạn mức {rule.MaxAmountVnd.Value:N0} VNĐ" });
-                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_AMOUNT_LIMIT:{rule.PolicyCode}", steps, actor, writeAudit);
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_AMOUNT_LIMIT:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             if (!string.IsNullOrWhiteSpace(rule.AllowedIpPrefix) && !string.IsNullOrWhiteSpace(req.IpAddress) &&
                 !req.IpAddress.Trim().StartsWith(rule.AllowedIpPrefix.Trim(), StringComparison.OrdinalIgnoreCase))
             {
+                matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "FAILED_IP" });
                 steps.Add(new { layer = "5. ABAC Context", passed = false, detail = $"Vi phạm [{rule.PolicyCode}]: IP {req.IpAddress} ngoài dải tin cậy {rule.AllowedIpPrefix}" });
-                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_IP_RESTRICTED:{rule.PolicyCode}", steps, actor, writeAudit);
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_IP_RESTRICTED:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
+            matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "PASSED" });
         }
-        steps.Add(new { layer = "5. ABAC Context", passed = true, detail = "Đạt toàn bộ điều kiện ngữ cảnh ABAC" });
+        steps.Add(new { layer = "5. ABAC Context", passed = true, detail = $"Đạt toàn bộ điều kiện ngữ cảnh ABAC ({matchedAbac.Count} quy tắc khớp)" });
 
-        return await FinalizeDecisionAsync(userKey, permCode, true, directRoles, effectiveRoles, "ALLOW", steps, actor, writeAudit, perm);
+        return await FinalizeDecisionAsync(userKey, permCode, true, directRoles, effectiveRoles, "ALLOW", steps, actor, effectiveWriteAudit, perm, simRole, matchedAbac, req.DryRun);
     }
 
     private async Task<object> FinalizeDecisionAsync(
@@ -1193,11 +1220,14 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         List<object> steps,
         string? actor,
         bool writeAudit,
-        Permission? perm = null)
+        Permission? perm = null,
+        string? simulatedRoleCode = null,
+        List<object>? matchedAbacRules = null,
+        bool dryRun = false)
     {
         var roleArray = directRoles.ToArray();
         var effArray = effectiveRoles.ToArray();
-        var sodWarnings = await CheckUserSodConflictsInternalAsync(userKey);
+        var sodWarnings = await CheckUserSodConflictsInternalAsync(userKey, simulatedRoleCode);
         var obligations = perm?.DataClassification is "SENSITIVE_PII" or "BASIC_PII"
             ? new[] { "MASK_PII_FIELDS", "LOG_ACCESS_REASON" }
             : Array.Empty<string>();
@@ -1213,6 +1243,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         return new
         {
+            traceId = "trc_" + Guid.NewGuid().ToString("N")[..12],
+            evaluatedAtUtc = DateTime.UtcNow,
+            dryRun,
+            simulatedRoleCode,
             userKey,
             permission = permCode,
             allowed,
@@ -1221,6 +1255,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             roles = roleArray,
             effectiveRoles = effArray,
             obligations,
+            matchedAbacRules = matchedAbacRules ?? new List<object>(),
             sodWarnings,
             steps
         };
@@ -1681,6 +1716,24 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             count++;
         }
 
+        var expiredBreakGlass = await db.BreakGlassSessions
+            .Where(x => x.OrgId == Org && x.Status == "ACTIVE_EMERGENCY" && x.ExpiresAtUtc != null && x.ExpiresAtUtc <= now)
+            .ToListAsync();
+        foreach (var bg in expiredBreakGlass)
+        {
+            bg.Status = "POST_REVIEW_PENDING";
+            bg.ClosedAtUtc = now;
+            var bgUr = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode && x.Status == "ACTIVE" && x.AssignmentSource == "BREAK_GLASS");
+            if (bgUr != null)
+            {
+                bgUr.Status = "EXPIRED";
+                bgUr.RevokedAtUtc = now;
+                bgUr.RevokedBy = "breakglass-auto-expire";
+            }
+            AddAudit("BREAK_GLASS.AUTO_EXPIRED", "jit-worker", $"{bg.SessionNo} ({bg.UserKey} ✕ {bg.RoleCode})", "Hết hạn phiên khẩn cấp Break-Glass, chờ hậu kiểm bắt buộc", false);
+            count++;
+        }
+
         if (count > 0) await db.SaveChangesAsync();
         return count;
     }
@@ -1714,6 +1767,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 pendingItems = cItems.Count - decided,
                 certifiedCount = cItems.Count(i => i.Decision == "CERTIFY"),
                 revokedCount = cItems.Count(i => i.Decision == "REVOKE"),
+                escalatedCount = cItems.Count(i => i.Decision == "ESCALATE"),
                 completionPct
             };
         }).ToList();
@@ -1789,7 +1843,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         if (camp is null || item is null) return null;
 
         var dec = dto.Decision.Trim().ToUpperInvariant();
-        if (dec is not ("CERTIFY" or "REVOKE")) throw new ArgumentException("Quyết định phải là CERTIFY hoặc REVOKE.");
+        if (dec is not ("CERTIFY" or "REVOKE" or "ESCALATE")) throw new ArgumentException("Quyết định phải là CERTIFY, REVOKE hoặc ESCALATE.");
 
         item.Decision = dec;
         item.ReviewerComment = dto.Comment?.Trim();
@@ -1806,6 +1860,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 ur.RevokedBy = actor;
             }
             AddAudit("REVIEW.REVOKE", actor, $"{item.UserKey} ✕ {item.RoleCode}", $"Thu hồi qua rà soát {camp.Code}: {item.ReviewerComment}", false);
+        }
+        else if (dec == "ESCALATE")
+        {
+            var targetEscalation = string.IsNullOrWhiteSpace(dto.EscalateToUserKey) ? "admin@minisso.dev" : dto.EscalateToUserKey.Trim();
+            item.EscalateToUserKey = targetEscalation;
+            AddAudit("REVIEW.ESCALATE", actor, $"{item.UserKey} ↗ {item.RoleCode}", $"Chuyển cấp thẩm định tới {targetEscalation} ({camp.Code}): {item.ReviewerComment}", true);
         }
         else
         {
@@ -2018,6 +2078,201 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         return new BiMetricsSnapshot(lpPct, recertPct, overPrivileged.Count, overPrivileged);
     }
 
+    // ===== Break-Glass Emergency Elevation (Dual Approval + Auto-Expiry + Mandatory Post-Mortem) =====
+
+    public async Task<object> ListBreakGlassAsync(string? status = null, string? q = null, int page = 1, int pageSize = 15)
+    {
+        page = NormalizePage(page);
+        pageSize = NormalizePageSize(pageSize);
+
+        await ExpireJitRequestsAsync();
+
+        var query = db.BreakGlassSessions.Where(x => x.OrgId == Org);
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var st = status.Trim().ToUpperInvariant();
+            query = query.Where(x => x.Status == st);
+        }
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim().ToLowerInvariant();
+            query = query.Where(x =>
+                x.SessionNo.ToLower().Contains(term) ||
+                x.UserKey.ToLower().Contains(term) ||
+                x.RoleCode.ToLower().Contains(term) ||
+                x.IncidentTicketNo.ToLower().Contains(term) ||
+                x.Reason.ToLower().Contains(term));
+        }
+
+        var total = await query.CountAsync();
+        var items = await query.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+
+        var allOrg = await db.BreakGlassSessions.Where(x => x.OrgId == Org).ToListAsync();
+        var summary = new
+        {
+            total = allOrg.Count,
+            requested = allOrg.Count(x => x.Status == "REQUESTED"),
+            pendingL2 = allOrg.Count(x => x.Status == "PENDING_L2"),
+            activeEmergency = allOrg.Count(x => x.Status == "ACTIVE_EMERGENCY"),
+            postReviewPending = allOrg.Count(x => x.Status == "POST_REVIEW_PENDING"),
+            auditedClosed = allOrg.Count(x => x.Status is "AUDITED_CLOSED" or "VIOLATION_FLAGGED")
+        };
+
+        return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), summary, items };
+    }
+
+    public async Task<object> RequestBreakGlassAsync(BreakGlassCreateDto dto, string requester)
+    {
+        var userKey = (dto.UserKey ?? "").Trim();
+        var roleCode = (dto.RoleCode ?? "").Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(userKey)) throw new ArgumentException("Cần UserKey nhận quyền khẩn cấp.");
+        if (string.IsNullOrWhiteSpace(roleCode)) throw new ArgumentException("Cần vai trò Break-Glass.");
+        if (string.IsNullOrWhiteSpace(dto.IncidentTicketNo)) throw new ArgumentException("Bắt buộc nhập Mã sự cố ITSM (IncidentTicketNo).");
+        if (string.IsNullOrWhiteSpace(dto.Reason) || dto.Reason.Trim().Length < 10)
+            throw new ArgumentException("Lý do khẩn cấp tối thiểu 10 ký tự.");
+
+        var role = await db.Roles.FirstOrDefaultAsync(x => x.OrgId == Org && x.Code == roleCode)
+            ?? throw new ArgumentException($"Vai trò '{roleCode}' không tồn tại.");
+        if (!role.AllowBreakGlass && role.RiskLevel is not ("HIGH" or "CRITICAL"))
+            throw new InvalidOperationException($"Vai trò '{roleCode}' không thuộc nhóm đặc quyền Break-Glass.");
+
+        var mins = Math.Clamp(dto.DurationMinutes, 30, 240);
+        var now = DateTime.UtcNow;
+        var seq = await db.BreakGlassSessions.CountAsync(x => x.OrgId == Org) + 1;
+        var session = new BreakGlassSession
+        {
+            OrgId = Org,
+            SessionNo = $"BG-{now:yyyyMM}-{seq:D4}",
+            UserKey = userKey,
+            RoleCode = roleCode,
+            ScopeUnitCode = string.IsNullOrWhiteSpace(dto.ScopeUnitCode) ? null : dto.ScopeUnitCode.Trim().ToUpperInvariant(),
+            IncidentTicketNo = dto.IncidentTicketNo.Trim().ToUpperInvariant(),
+            Reason = dto.Reason.Trim(),
+            DurationMinutes = mins,
+            Status = "REQUESTED",
+            RequestedBy = string.IsNullOrWhiteSpace(requester) ? userKey : requester.Trim(),
+            CreatedAtUtc = now
+        };
+        db.BreakGlassSessions.Add(session);
+        AddAudit("BREAK_GLASS.REQUESTED", requester, $"{session.SessionNo} ({userKey} → {roleCode})", $"Ticket {session.IncidentTicketNo}, {mins}p: {session.Reason}", true);
+        await db.SaveChangesAsync();
+        return session;
+    }
+
+    public async Task<object> ApproveBreakGlassL1Async(long id, BreakGlassApproveDto? dto, string actor)
+    {
+        var bg = await db.BreakGlassSessions.FirstOrDefaultAsync(x => x.OrgId == Org && x.Id == id)
+            ?? throw new KeyNotFoundException("Không tìm thấy phiên Break-Glass.");
+        if (bg.Status != "REQUESTED")
+            throw new InvalidOperationException($"Chỉ có thể duyệt Cấp 1 khi ở trạng thái REQUESTED (hiện tại: {bg.Status}).");
+        if (string.Equals(actor.Trim(), bg.UserKey, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Người nhận quyền không được tự phê duyệt Cấp 1.");
+
+        bg.FirstApprover = actor.Trim();
+        bg.FirstApprovedAtUtc = DateTime.UtcNow;
+        bg.Status = "PENDING_L2";
+        AddAudit("BREAK_GLASS.APPROVED_L1", actor, bg.SessionNo, dto?.Comment ?? "Phê duyệt Cấp 1 — chờ Đồng phê duyệt Cấp 2", true);
+        await db.SaveChangesAsync();
+        return bg;
+    }
+
+    public async Task<object> ApproveBreakGlassL2Async(long id, BreakGlassApproveDto? dto, string actor)
+    {
+        var bg = await db.BreakGlassSessions.FirstOrDefaultAsync(x => x.OrgId == Org && x.Id == id)
+            ?? throw new KeyNotFoundException("Không tìm thấy phiên Break-Glass.");
+        if (bg.Status != "PENDING_L2")
+            throw new InvalidOperationException($"Chỉ có thể duyệt Cấp 2 khi ở trạng thái PENDING_L2 (hiện tại: {bg.Status}).");
+        if (string.Equals(actor.Trim(), bg.UserKey, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Người nhận quyền không được tự phê duyệt kích hoạt khẩn cấp.");
+
+        var secondApprover = !string.IsNullOrWhiteSpace(dto?.CoApproverUserKey)
+            ? dto.CoApproverUserKey.Trim()
+            : actor.Trim();
+        if (string.Equals(secondApprover, bg.FirstApprover, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Yêu cầu Dual-Approval: Người duyệt Cấp 2 phải khác Người duyệt Cấp 1.");
+        if (string.Equals(secondApprover, bg.UserKey, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Người đồng phê duyệt Cấp 2 không được trùng với người nhận quyền.");
+
+        var now = DateTime.UtcNow;
+        bg.SecondApprover = secondApprover;
+        bg.SecondApprovedAtUtc = now;
+        bg.ActivatedAtUtc = now;
+        bg.ExpiresAtUtc = now.AddMinutes(bg.DurationMinutes);
+        bg.Status = "ACTIVE_EMERGENCY";
+
+        var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode);
+        if (ur is null)
+        {
+            ur = new UserRole { OrgId = Org, UserKey = bg.UserKey, RoleCode = bg.RoleCode, CreatedAtUtc = now };
+            db.UserRoles.Add(ur);
+        }
+        ur.ScopeUnitCode = bg.ScopeUnitCode;
+        ur.AssignmentSource = "BREAK_GLASS";
+        ur.ValidFromUtc = now;
+        ur.ValidToUtc = bg.ExpiresAtUtc;
+        ur.Status = "ACTIVE";
+        ur.GrantedBy = $"{bg.FirstApprover} + {secondApprover}";
+        ur.GrantReason = $"Break-Glass {bg.SessionNo} ({bg.IncidentTicketNo})";
+        ur.RevokedAtUtc = null;
+        ur.RevokedBy = null;
+
+        AddAudit("BREAK_GLASS.ACTIVATED", actor, $"{bg.SessionNo} ({bg.UserKey} → {bg.RoleCode})",
+            $"Kích hoạt Break-Glass {bg.DurationMinutes}p (hết hạn {bg.ExpiresAtUtc:yyyy-MM-dd HH:mm} UTC). L1={bg.FirstApprover}, L2={secondApprover}", true);
+        await db.SaveChangesAsync();
+        return bg;
+    }
+
+    public async Task<object> RevokeBreakGlassAsync(long id, string? reason, string actor)
+    {
+        var bg = await db.BreakGlassSessions.FirstOrDefaultAsync(x => x.OrgId == Org && x.Id == id)
+            ?? throw new KeyNotFoundException("Không tìm thấy phiên Break-Glass.");
+        if (bg.Status is not ("ACTIVE_EMERGENCY" or "REQUESTED" or "PENDING_L2"))
+            throw new InvalidOperationException($"Không thể thu hồi phiên ở trạng thái {bg.Status}.");
+
+        var now = DateTime.UtcNow;
+        bool wasActive = bg.Status == "ACTIVE_EMERGENCY";
+        bg.Status = wasActive ? "POST_REVIEW_PENDING" : "REJECTED";
+        bg.ClosedAtUtc = now;
+
+        if (wasActive)
+        {
+            var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode && x.Status == "ACTIVE");
+            if (ur != null)
+            {
+                ur.Status = "REVOKED";
+                ur.RevokedAtUtc = now;
+                ur.RevokedBy = actor;
+            }
+        }
+        AddAudit("BREAK_GLASS.REVOKED", actor, bg.SessionNo, reason ?? "Thu hồi quyền khẩn cấp sớm", false);
+        await db.SaveChangesAsync();
+        return bg;
+    }
+
+    public async Task<object> PostReviewBreakGlassAsync(long id, BreakGlassPostReviewDto dto, string actor)
+    {
+        var bg = await db.BreakGlassSessions.FirstOrDefaultAsync(x => x.OrgId == Org && x.Id == id)
+            ?? throw new KeyNotFoundException("Không tìm thấy phiên Break-Glass.");
+        if (bg.Status != "POST_REVIEW_PENDING")
+            throw new InvalidOperationException($"Chỉ hậu kiểm được phiên ở trạng thái POST_REVIEW_PENDING (hiện tại: {bg.Status}).");
+        if (string.IsNullOrWhiteSpace(dto.PostReviewNotes) || dto.PostReviewNotes.Trim().Length < 10)
+            throw new ArgumentException("Bắt buộc ghi nhận kết quả hậu kiểm tối thiểu 10 ký tự.");
+
+        var st = (dto.PostReviewStatus ?? "PASSED").Trim().ToUpperInvariant();
+        if (st is not ("PASSED" or "VIOLATION"))
+            throw new ArgumentException("PostReviewStatus phải là PASSED hoặc VIOLATION.");
+
+        bg.PostReviewBy = actor;
+        bg.PostReviewAtUtc = DateTime.UtcNow;
+        bg.PostReviewStatus = st;
+        bg.PostReviewNotes = dto.PostReviewNotes.Trim();
+        bg.Status = st == "VIOLATION" ? "VIOLATION_FLAGGED" : "AUDITED_CLOSED";
+
+        AddAudit("BREAK_GLASS.POST_REVIEWED", actor, bg.SessionNo, $"Hậu kiểm: {st} — {bg.PostReviewNotes}", st == "PASSED");
+        await db.SaveChangesAsync();
+        return bg;
+    }
+
     public async Task<object> GetBiReportSummaryAsync()
     {
         var sodViolations = await DetectOrgSodViolationsListAsync();
@@ -2055,6 +2310,66 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             new { severity = "MEDIUM", count = sodViolations.Count(v => v.Severity == "MEDIUM") }
         };
 
+        // Zero-Trust & SoD Risk Heatmap by OrgScopeUnit
+        var scopeUnits = await db.OrgScopeUnits.Where(u => u.OrgId == Org && u.IsActive).OrderBy(u => u.MaterializedPath).ToListAsync();
+        var activeAssigns = await db.UserRoles.Where(ur => ur.OrgId == Org && ur.Status == "ACTIVE").ToListAsync();
+        var idUsers = await db.IdentityUsers.Where(u => u.OrgId == Org).ToListAsync();
+        var idUserDept = idUsers.ToDictionary(u => u.UserKey, u => u.DepartmentUnitCode ?? "COMP_VN", StringComparer.OrdinalIgnoreCase);
+
+        var sodRiskHeatmap = scopeUnits.Select(unit =>
+        {
+            var usersInUnit = activeAssigns
+                .Where(a => string.Equals(a.ScopeUnitCode ?? (idUserDept.TryGetValue(a.UserKey, out var d) ? d : "COMP_VN"), unit.UnitCode, StringComparison.OrdinalIgnoreCase))
+                .Select(a => a.UserKey)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unitViolations = sodViolations.Where(v => usersInUnit.Contains(v.UserKey)).ToList();
+            return new
+            {
+                unit.UnitCode,
+                unit.UnitName,
+                unit.UnitType,
+                usersCount = usersInUnit.Count,
+                criticalCount = unitViolations.Count(v => v.Severity == "CRITICAL"),
+                highCount = unitViolations.Count(v => v.Severity == "HIGH"),
+                mediumCount = unitViolations.Count(v => v.Severity == "MEDIUM"),
+                totalConflicts = unitViolations.Count,
+                riskScore = unitViolations.Sum(v => v.Severity == "CRITICAL" ? 10 : v.Severity == "HIGH" ? 5 : 2)
+            };
+        }).ToList();
+
+        var classifiedPermsCount = perms.Count(p => !string.IsNullOrWhiteSpace(p.DataClassification) && p.RiskScore > 0);
+        double piiClassifiedPct = perms.Count == 0 ? 100.0 : Math.Round(classifiedPermsCount * 100.0 / perms.Count, 1);
+        var activeUsers = idUsers.Where(u => u.Status == "ACTIVE").ToList();
+        double mfaCoveragePct = activeUsers.Count == 0 ? 100.0 : Math.Round(activeUsers.Count(u => u.MfaEnabled) * 100.0 / activeUsers.Count, 1);
+        var activeAbacCount = await db.AbacPolicyRules.CountAsync(a => a.OrgId == Org && a.IsActive);
+
+        var bgAll = await db.BreakGlassSessions.Where(b => b.OrgId == Org).ToListAsync();
+        var bgClosedTotal = bgAll.Count(b => b.Status is "AUDITED_CLOSED" or "VIOLATION_FLAGGED" or "POST_REVIEW_PENDING");
+        double bgPostReviewPct = bgClosedTotal == 0 ? 100.0 : Math.Round(bgAll.Count(b => b.Status == "AUDITED_CLOSED") * 100.0 / bgClosedTotal, 1);
+        double overallZeroTrust = Math.Round((bi.LeastPrivilegeCoveragePct * 0.35 + piiClassifiedPct * 0.25 + mfaCoveragePct * 0.25 + bgPostReviewPct * 0.15), 1);
+
+        var zeroTrustScorecard = new
+        {
+            overallZeroTrustScore = overallZeroTrust,
+            leastPrivilegePct = bi.LeastPrivilegeCoveragePct,
+            piiClassifiedPct,
+            mfaCoveragePct,
+            activeAbacRulesCount = activeAbacCount,
+            breakGlassAuditPct = bgPostReviewPct
+        };
+
+        var breakGlassSummary = new
+        {
+            total = bgAll.Count,
+            requested = bgAll.Count(b => b.Status == "REQUESTED"),
+            pendingL2 = bgAll.Count(b => b.Status == "PENDING_L2"),
+            activeEmergency = bgAll.Count(b => b.Status == "ACTIVE_EMERGENCY"),
+            postReviewPending = bgAll.Count(b => b.Status == "POST_REVIEW_PENDING"),
+            auditedClosed = bgAll.Count(b => b.Status == "AUDITED_CLOSED"),
+            violationFlagged = bgAll.Count(b => b.Status == "VIOLATION_FLAGGED")
+        };
+
         return new
         {
             leastPrivilegeCoveragePct = bi.LeastPrivilegeCoveragePct,
@@ -2067,6 +2382,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             auditChain,
             sodBySeverity,
             sodViolations,
+            sodRiskHeatmap,
+            zeroTrustScorecard,
+            breakGlassSummary,
             overPrivilegedUsers = bi.OverPrivilegedUsers,
             roleDistribution,
             jitByStatus,

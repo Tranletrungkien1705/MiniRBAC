@@ -2,6 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { apiFetch, downloadBinary } from '../api';
 import { GaugeRing, HorizontalRoleBarChart } from '../components/Charts';
 
+function heatStyle(count, kind) {
+  if (!count) return { background: '#f8fafc', color: '#64748b' };
+  if (kind === 'CRITICAL') return { background: '#fee2e2', color: '#b91c1c', fontWeight: 800 };
+  if (kind === 'HIGH') return { background: '#fef3c7', color: '#b45309', fontWeight: 800 };
+  return { background: '#dbeafe', color: '#1d4ed8', fontWeight: 700 };
+}
+
 export function BiReportsPage({ onNotify }) {
   const [bi, setBi] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -20,19 +27,22 @@ export function BiReportsPage({ onNotify }) {
 
   useEffect(() => { load(); }, []);
 
-  if (loading && !bi) return <div className="card">Đang tổng hợp báo cáo BI An ninh & Tuân thủ...</div>;
+  if (loading && !bi) return <div className="card">Đang tổng hợp báo cáo Zero-Trust &amp; SoD Heatmap BI...</div>;
   if (!bi) return null;
+
+  const zt = bi.zeroTrustScorecard || {};
+  const bg = bi.breakGlassSummary || {};
 
   return (
     <div>
       <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h2 className="card-title">Báo cáo BI An ninh Phân quyền & Tuân thủ Doanh nghiệp (PDPL 2026 / ISO 27001)</h2>
+          <h2 className="card-title">Zero-Trust Compliance &amp; SoD Risk Heatmap BI (PDPL 2026 / ISO 27001)</h2>
           <div style={{ fontSize: 12, color: '#475569' }}>
-            Đo lường Least-Privilege, xung đột SoD, nhân sự vượt quyền và tiến độ rà soát định kỳ
+            Đo lường Zero-Trust Posture, Heatmap SoD theo Đơn vị, Break-Glass Khẩn cấp, PII Exposure &amp; Rà soát định kỳ
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-outline-teal" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel (.xlsx)</button>
           <button type="button" className="btn btn-primary" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF</button>
         </div>
@@ -40,9 +50,14 @@ export function BiReportsPage({ onNotify }) {
 
       <div className="kpi-grid">
         <div className="kpi-card">
+          <div className="kpi-label">Zero-Trust Score</div>
+          <div className="kpi-value" style={{ color: '#0f766e' }}>{zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct}%</div>
+          <div className="kpi-sub">PII phân loại: {zt.piiClassifiedPct ?? 100}% · MFA: {zt.mfaCoveragePct ?? 85}%</div>
+        </div>
+        <div className="kpi-card">
           <div className="kpi-label">Least-Privilege Coverage</div>
           <div className="kpi-value" style={{ color: '#0f766e' }}>{bi.leastPrivilegeCoveragePct}%</div>
-          <div className="kpi-sub">Tỷ lệ nhân sự đạt chuẩn quyền tối thiểu</div>
+          <div className="kpi-sub">Luật ABAC bật: {zt.activeAbacRulesCount ?? 4}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Xung đột SoD đang mở</div>
@@ -52,36 +67,71 @@ export function BiReportsPage({ onNotify }) {
           <div className="kpi-sub">{bi.criticalSodCount} xung đột mức CRITICAL</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Nhân sự Vượt quyền</div>
-          <div className="kpi-value" style={{ color: bi.overPrivilegedUsersCount > 0 ? '#d97706' : '#059669' }}>
-            {bi.overPrivilegedUsersCount}
+          <div className="kpi-label">Break-Glass Khẩn cấp</div>
+          <div className="kpi-value" style={{ color: (bg.postReviewPending || 0) > 0 ? '#d97706' : '#059669' }}>
+            {bg.activeEmergency || 0} / {bg.total || 0}
           </div>
-          <div className="kpi-sub">Giữ &gt;50% quyền hoặc &gt;= 3 vai trò / SoD</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Hoàn tất Recertification</div>
-          <div className="kpi-value" style={{ color: '#2563eb' }}>{bi.recertificationCompletionPct}%</div>
-          <div className="kpi-sub">Nhân sự giữ PII: {bi.piiHoldersCount} · Ngủ đông &gt;30d: {bi.dormantUsersCount}</div>
+          <div className="kpi-sub">Chờ hậu kiểm: {bg.postReviewPending || 0} · Đã đóng: {bg.auditedClosed || 0}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Toàn vẹn Nhật ký SHA-256</div>
           <div className="kpi-value" style={{ color: bi.auditChain?.valid ? '#059669' : '#dc2626', fontSize: 18 }}>
             {bi.auditChain?.status || 'VALID'}
           </div>
-          <div className="kpi-sub">{bi.auditChain?.hashedLogs || 0} bản ghi đã kiểm chứng chuỗi băm</div>
+          <div className="kpi-sub">{bi.auditChain?.hashedLogs || 0} bản ghi · Rà soát: {bi.recertificationCompletionPct}%</div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">SoD Risk Heatmap theo Đơn vị &amp; Mức độ Nghiêm trọng</h2>
+          <span className="badge badge-slate">CRITICAL ×10 · HIGH ×5 · MEDIUM ×2</span>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Mã đơn vị</th>
+                <th>Tên Đơn vị / Kho</th>
+                <th>Cấp</th>
+                <th>Nhân sự</th>
+                <th style={{ textAlign: 'center' }}>CRITICAL</th>
+                <th style={{ textAlign: 'center' }}>HIGH</th>
+                <th style={{ textAlign: 'center' }}>MEDIUM</th>
+                <th style={{ textAlign: 'center' }}>Điểm Rủi ro SoD</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(bi.sodRiskHeatmap || []).map((u) => (
+                <tr key={u.unitCode}>
+                  <td className="mono" style={{ fontWeight: 700 }}>{u.unitCode}</td>
+                  <td>{u.unitName}</td>
+                  <td><span className="badge badge-slate">{u.unitType}</span></td>
+                  <td>{u.usersCount}</td>
+                  <td style={{ textAlign: 'center', ...heatStyle(u.criticalCount, 'CRITICAL') }}>{u.criticalCount}</td>
+                  <td style={{ textAlign: 'center', ...heatStyle(u.highCount, 'HIGH') }}>{u.highCount}</td>
+                  <td style={{ textAlign: 'center', ...heatStyle(u.mediumCount, 'MEDIUM') }}>{u.mediumCount}</td>
+                  <td style={{ textAlign: 'center', fontWeight: 800, color: u.riskScore >= 10 ? '#dc2626' : u.riskScore > 0 ? '#d97706' : '#059669' }}>
+                    {u.riskScore}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
 
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
-            <h2 className="card-title">Chỉ số Tuân thủ & Phân bổ Rủi ro SoD</h2>
+            <h2 className="card-title">Chỉ số Zero-Trust &amp; Phân bổ Rủi ro SoD</h2>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: 14, flexWrap: 'wrap' }}>
-            <GaugeRing label="Least-Privilege %" pct={bi.leastPrivilegeCoveragePct} color="#0f766e" />
+            <GaugeRing label="Zero-Trust Score" pct={zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct} color="#0f766e" />
+            <GaugeRing label="MFA Privileged %" pct={zt.mfaCoveragePct ?? 85} color="#059669" />
             <GaugeRing label="Recertification %" pct={bi.recertificationCompletionPct} color="#2563eb" />
           </div>
-          <svg viewBox="0 0 460 110" style={{ width: '100%', height: 'auto', display: 'block' }}>
+          <svg viewBox="0 0 460 110" style={{ width: '100%', maxWidth: '100%', height: 'auto', display: 'block' }}>
             {(bi.sodBySeverity || []).map((s, idx) => {
               const max = Math.max(1, ...(bi.sodBySeverity || []).map((x) => x.count));
               const w = Math.max(6, (s.count / max) * 260);

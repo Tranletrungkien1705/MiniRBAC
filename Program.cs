@@ -468,6 +468,44 @@ app.MapPost("/api/v1/reviews/campaigns/{id:long}/complete", async (long id, Clai
     var res = await svc.CompleteReviewCampaignAsync(id, ActorOf(u));
     return res is null ? Results.NotFound(new { error = "Không tìm thấy chiến dịch." }) : Results.Ok(res);
 }).RequireAuthorization();
+app.MapGet("/api/v1/reviews/campaigns/{id:long}/evidence.pdf", async (long id, IRbacExportService exp, CancellationToken ct) =>
+{
+    var file = await exp.ExportCampaignAuditPdfAsync(id, ct);
+    return file is null ? Results.NotFound(new { error = "Không tìm thấy chiến dịch." }) : Results.File(file.Value.Content, "application/pdf", file.Value.FileName);
+}).RequireAuthorization();
+
+// ===== Break-Glass Emergency Elevation =====
+app.MapGet("/api/v1/break-glass", async (string? status, string? q, int page, int pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListBreakGlassAsync(status, q, page, pageSize))).RequireAuthorization();
+app.MapPost("/api/v1/break-glass", async (BreakGlassCreateDto dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.RequestBreakGlassAsync(dto, ActorOf(u))); }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/break-glass/{id:long}/approve-l1", async (long id, BreakGlassApproveDto? dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.ApproveBreakGlassL1Async(id, dto, ActorOf(u))); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/break-glass/{id:long}/approve-l2", async (long id, BreakGlassApproveDto? dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.ApproveBreakGlassL2Async(id, dto, ActorOf(u))); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/break-glass/{id:long}/revoke", async (long id, AccessRequestActionDto? dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.RevokeBreakGlassAsync(id, dto?.Comment, ActorOf(u))); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
+app.MapPost("/api/v1/break-glass/{id:long}/post-review", async (long id, BreakGlassPostReviewDto dto, ClaimsPrincipal u, IRbacService svc) =>
+{
+    try { return Results.Ok(await svc.PostReviewBreakGlassAsync(id, dto, ActorOf(u))); }
+    catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Results.BadRequest(new { error = ex.Message }); }
+}).RequireAuthorization();
 
 // ===== Immutable Audit Logs & Integrity Verification =====
 app.MapGet("/api/v1/audit-logs", async (string? action, string? q, string? result, int page, int pageSize, IRbacService svc) =>

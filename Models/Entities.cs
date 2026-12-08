@@ -212,10 +212,40 @@ public sealed class AccessReviewItem
     public string RoleCode { get; set; } = "";
     public string RiskLevel { get; set; } = "MEDIUM";
     public bool HasSodConflict { get; set; }
-    public string Decision { get; set; } = "PENDING";          // PENDING | CERTIFY | REVOKE
+    public string Decision { get; set; } = "PENDING";          // PENDING | CERTIFY | REVOKE | ESCALATE
+    public string? ReviewerUserKey { get; set; }
+    public string? EscalateToUserKey { get; set; }
     public string? ReviewerComment { get; set; }
     public string? DecidedBy { get; set; }
     public DateTime? DecidedAtUtc { get; set; }
+}
+
+/// <summary>Phiên nâng quyền khẩn cấp có giới hạn thời gian (Break-Glass 2-4h, duyệt 2 lớp &amp; hậu kiểm bắt buộc).</summary>
+public sealed class BreakGlassSession
+{
+    public long Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string SessionNo { get; set; } = "";
+    public string UserKey { get; set; } = "";
+    public string RoleCode { get; set; } = "";
+    public string? ScopeUnitCode { get; set; }
+    public string IncidentTicketNo { get; set; } = "";
+    public string Reason { get; set; } = "";
+    public int DurationMinutes { get; set; } = 120;            // 30..240 phút (mặc định 2h)
+    public string Status { get; set; } = "REQUESTED";          // REQUESTED | PENDING_L2 | ACTIVE_EMERGENCY | POST_REVIEW_PENDING | AUDITED_CLOSED | VIOLATION_FLAGGED | REJECTED
+    public string RequestedBy { get; set; } = "";
+    public string? FirstApprover { get; set; }
+    public DateTime? FirstApprovedAtUtc { get; set; }
+    public string? SecondApprover { get; set; }
+    public DateTime? SecondApprovedAtUtc { get; set; }
+    public DateTime? ActivatedAtUtc { get; set; }
+    public DateTime? ExpiresAtUtc { get; set; }
+    public DateTime? ClosedAtUtc { get; set; }
+    public string? PostReviewBy { get; set; }
+    public DateTime? PostReviewAtUtc { get; set; }
+    public string? PostReviewStatus { get; set; }              // PASSED | VIOLATION
+    public string? PostReviewNotes { get; set; }
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>Quy tắc chính sách ABAC theo thuộc tính (Ngưỡng tiền, Giờ, IP, MFA, Tự duyệt).</summary>

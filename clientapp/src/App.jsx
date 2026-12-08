@@ -5,6 +5,7 @@ import { Layout } from './components/Layout';
 import { AccessRequestsPage } from './pages/AccessRequestsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BiReportsPage } from './pages/BiReportsPage';
+import { BreakGlassPage } from './pages/BreakGlassPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { MasterCrudPage } from './pages/MasterCrudPages';
 import { MatrixPage } from './pages/MatrixPage';
@@ -16,10 +17,11 @@ const ROUTE_TITLES = {
   '/': 'Tổng quan An ninh Phân quyền',
   '/matrix': 'Ma trận Phân quyền RBAC',
   '/access-requests': 'Yêu cầu Truy cập & Cấp quyền JIT',
+  '/break-glass': 'Nâng quyền Khẩn cấp Break-Glass',
   '/sod-detector': 'Phát hiện Xung đột Quyền (SoD)',
-  '/policy-evaluator': 'Kiểm tra & Giải trình Chính sách',
+  '/policy-evaluator': 'Mô phỏng Chính sách ABAC & What-If',
   '/recertification': 'Rà soát Định kỳ Theo Quý',
-  '/reports': 'Báo cáo BI & Tuân thủ',
+  '/reports': 'Zero-Trust & SoD Risk Heatmap BI',
   '/audit-logs': 'Nhật ký Kiểm toán Bất biến',
   '/masters/roles': 'Master Vai trò & Phân cấp',
   '/masters/permissions': 'Master Quyền & Phân loại PII',
@@ -158,6 +160,7 @@ function AppInner() {
           <Route path="/" element={<DashboardPage onNotify={notify} />} />
           <Route path="/matrix" element={<MatrixPage onNotify={notify} />} />
           <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} />} />
+          <Route path="/break-glass" element={<BreakGlassPage onNotify={notify} />} />
           <Route path="/sod-detector" element={<SodDetectorPage onNotify={notify} />} />
           <Route path="/policy-evaluator" element={<PolicyEvaluatorPage onNotify={notify} />} />
           <Route path="/recertification" element={<RecertificationPage onNotify={notify} />} />

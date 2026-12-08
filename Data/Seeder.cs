@@ -503,10 +503,78 @@ public static class Seeder
                     RiskLevel = risk,
                     HasSodConflict = sod,
                     Decision = dec,
+                    ReviewerUserKey = "hanh.vu@vinacore.vn",
                     ReviewerComment = cmt,
                     DecidedBy = by,
                     DecidedAtUtc = dec == "PENDING" ? null : now.AddDays(-2)
                 });
+            }
+        }
+
+        // 9b. BreakGlassSessions (Emergency 2-4h Elevation with Dual Approval & Mandatory Post-Mortem)
+        var bgDefs = new BreakGlassSession[]
+        {
+            new()
+            {
+                OrgId = orgId, SessionNo = "BG-202612-0001", UserKey = "dung.pham@vinacore.vn",
+                RoleCode = "ACCOUNTANT", ScopeUnitCode = "SR_HANOI", IncidentTicketNo = "INC-9042",
+                Reason = "Khắc phục sự cố chốt sổ hóa đơn VAT cuối ngày tại Showroom Hà Nội khi kế toán nghỉ đột xuất",
+                DurationMinutes = 120, Status = "REQUESTED", RequestedBy = "dung.pham@vinacore.vn",
+                CreatedAtUtc = now.AddMinutes(-35)
+            },
+            new()
+            {
+                OrgId = orgId, SessionNo = "BG-202612-0002", UserKey = "sales@minisso.dev",
+                RoleCode = "ADMIN", ScopeUnitCode = "REG_NORTH", IncidentTicketNo = "INC-9038",
+                Reason = "Sự cố P1 lỗi đồng bộ phân quyền kho xe miền Bắc cần quyền cấu hình khẩn cấp",
+                DurationMinutes = 180, Status = "PENDING_L2", RequestedBy = "sales@minisso.dev",
+                FirstApprover = "minh.ngo@vinacore.vn", FirstApprovedAtUtc = now.AddMinutes(-18),
+                CreatedAtUtc = now.AddMinutes(-45)
+            },
+            new()
+            {
+                OrgId = orgId, SessionNo = "BG-202612-0003", UserKey = "chi.le@vinacore.vn",
+                RoleCode = "PO_APPROVER", ScopeUnitCode = "FIN_HQ", IncidentTicketNo = "INC-9011",
+                Reason = "Xử lý giải ngân đơn hàng phụ tùng khẩn cho lô xe bảo hành trong ca tối",
+                DurationMinutes = 120, Status = "ACTIVE_EMERGENCY", RequestedBy = "chi.le@vinacore.vn",
+                FirstApprover = "ketoan@vinacore.vn", FirstApprovedAtUtc = now.AddMinutes(-50),
+                SecondApprover = "admin@minisso.dev", SecondApprovedAtUtc = now.AddMinutes(-40),
+                ActivatedAtUtc = now.AddMinutes(-40), ExpiresAtUtc = now.AddMinutes(80),
+                CreatedAtUtc = now.AddMinutes(-65)
+            },
+            new()
+            {
+                OrgId = orgId, SessionNo = "BG-202612-0004", UserKey = "giang.hoang@vinacore.vn",
+                RoleCode = "ACCOUNTANT", ScopeUnitCode = "SR_HANOI", IncidentTicketNo = "INC-8994",
+                Reason = "Kiểm tra đối soát chứng từ thanh toán bảo hành khẩn cuối tháng",
+                DurationMinutes = 120, Status = "POST_REVIEW_PENDING", RequestedBy = "giang.hoang@vinacore.vn",
+                FirstApprover = "dung.pham@vinacore.vn", FirstApprovedAtUtc = now.AddHours(-5),
+                SecondApprover = "admin@minisso.dev", SecondApprovedAtUtc = now.AddHours(-4.8),
+                ActivatedAtUtc = now.AddHours(-4.8), ExpiresAtUtc = now.AddHours(-2.8), ClosedAtUtc = now.AddHours(-2.8),
+                CreatedAtUtc = now.AddHours(-5.5)
+            },
+            new()
+            {
+                OrgId = orgId, SessionNo = "BG-202611-0087", UserKey = "ketoan@vinacore.vn",
+                RoleCode = "ADMIN", ScopeUnitCode = "FIN_HQ", IncidentTicketNo = "INC-8910",
+                Reason = "Xử lý khẩn cấp cấp lại khóa ký hóa đơn điện tử TT78 kỳ khóa sổ tháng 11",
+                DurationMinutes = 120, Status = "AUDITED_CLOSED", RequestedBy = "ketoan@vinacore.vn",
+                FirstApprover = "minh.ngo@vinacore.vn", FirstApprovedAtUtc = now.AddDays(-3).AddHours(-1),
+                SecondApprover = "admin@minisso.dev", SecondApprovedAtUtc = now.AddDays(-3),
+                ActivatedAtUtc = now.AddDays(-3), ExpiresAtUtc = now.AddDays(-3).AddHours(2), ClosedAtUtc = now.AddDays(-3).AddHours(2),
+                PostReviewBy = "hanh.vu@vinacore.vn", PostReviewAtUtc = now.AddDays(-2), PostReviewStatus = "PASSED",
+                PostReviewNotes = "Đã đối chiếu 100% nhật ký Audit Hash-Chain với phiếu sự cố INC-8910, không phát sinh bất thường.",
+                CreatedAtUtc = now.AddDays(-3).AddHours(-2)
+            }
+        };
+        var existingBgs = (await db.BreakGlassSessions.Where(b => b.OrgId == orgId).Select(b => b.SessionNo).ToListAsync())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var bg in bgDefs)
+        {
+            if (!existingBgs.Contains(bg.SessionNo))
+            {
+                db.BreakGlassSessions.Add(bg);
+                existingBgs.Add(bg.SessionNo);
             }
         }
 
@@ -654,11 +722,16 @@ public static class Seeder
                 """CREATE UNIQUE INDEX IF NOT EXISTS "IX_AccessReviewCampaigns_OrgId_Code" ON "AccessReviewCampaigns" ("OrgId", "Code");""",
 
                 """CREATE TABLE IF NOT EXISTS "AccessReviewItems" ("Id" bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, "OrgId" uuid NOT NULL, "CampaignId" bigint NOT NULL, "UserKey" text NOT NULL, "RoleCode" text NOT NULL, "RiskLevel" text NOT NULL DEFAULT 'MEDIUM', "HasSodConflict" boolean NOT NULL DEFAULT false, "Decision" text NOT NULL DEFAULT 'PENDING', "ReviewerComment" text NULL, "DecidedBy" text NULL, "DecidedAtUtc" timestamp NULL);""",
+                """ALTER TABLE "AccessReviewItems" ADD COLUMN IF NOT EXISTS "ReviewerUserKey" text NULL;""",
+                """ALTER TABLE "AccessReviewItems" ADD COLUMN IF NOT EXISTS "EscalateToUserKey" text NULL;""",
 
                 """CREATE TABLE IF NOT EXISTS "AbacPolicyRules" ("Id" bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, "OrgId" uuid NOT NULL, "PolicyCode" text NOT NULL, "PolicyName" text NOT NULL, "Description" text NULL, "TargetPermissionPattern" text NOT NULL DEFAULT '*', "Effect" text NOT NULL DEFAULT 'ALLOW', "Priority" integer NOT NULL DEFAULT 100, "MaxAmountVnd" numeric NULL, "AllowedStartHourVn" integer NULL, "AllowedEndHourVn" integer NULL, "RequireMfa" boolean NOT NULL DEFAULT false, "DenySelfApproval" boolean NOT NULL DEFAULT false, "AllowedIpPrefix" text NULL, "RestrictedEmploymentTypes" text NULL, "IsActive" boolean NOT NULL DEFAULT true, "UpdatedAtUtc" timestamp NOT NULL DEFAULT now());""",
-                """CREATE UNIQUE INDEX IF NOT EXISTS "IX_AbacPolicyRules_OrgId_PolicyCode" ON "AbacPolicyRules" ("OrgId", "PolicyCode");"""
+                """CREATE UNIQUE INDEX IF NOT EXISTS "IX_AbacPolicyRules_OrgId_PolicyCode" ON "AbacPolicyRules" ("OrgId", "PolicyCode");""",
+
+                """CREATE TABLE IF NOT EXISTS "BreakGlassSessions" ("Id" bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, "OrgId" uuid NOT NULL, "SessionNo" text NOT NULL, "UserKey" text NOT NULL, "RoleCode" text NOT NULL, "ScopeUnitCode" text NULL, "IncidentTicketNo" text NOT NULL DEFAULT '', "Reason" text NOT NULL DEFAULT '', "DurationMinutes" integer NOT NULL DEFAULT 120, "Status" text NOT NULL DEFAULT 'REQUESTED', "RequestedBy" text NOT NULL DEFAULT '', "FirstApprover" text NULL, "FirstApprovedAtUtc" timestamp NULL, "SecondApprover" text NULL, "SecondApprovedAtUtc" timestamp NULL, "ActivatedAtUtc" timestamp NULL, "ExpiresAtUtc" timestamp NULL, "ClosedAtUtc" timestamp NULL, "PostReviewBy" text NULL, "PostReviewAtUtc" timestamp NULL, "PostReviewStatus" text NULL, "PostReviewNotes" text NULL, "CreatedAtUtc" timestamp NOT NULL DEFAULT now());""",
+                """CREATE UNIQUE INDEX IF NOT EXISTS "IX_BreakGlassSessions_OrgId_SessionNo" ON "BreakGlassSessions" ("OrgId", "SessionNo");"""
             };
-            foreach (var s in stmts) await db.Database.ExecuteSqlRawAsync(s);
+            await ExecuteDdlStatementsAsync(db, stmts);
         }
         else if (db.Database.IsSqlite())
         {
@@ -703,6 +776,35 @@ public static class Seeder
                 ("CorrelationId", "TEXT NULL"), ("IpAddress", "TEXT NULL"), ("AppCode", "TEXT NULL"),
                 ("PrevHash", "TEXT NULL"), ("EntryHash", "TEXT NULL")
             });
+            await EnsureSqliteColumnsAsync(db, "AccessReviewItems", new (string, string)[]
+            {
+                ("ReviewerUserKey", "TEXT NULL"), ("EscalateToUserKey", "TEXT NULL")
+            });
+            await ExecuteDdlStatementsAsync(db, new[]
+            {
+                """CREATE TABLE IF NOT EXISTS "BreakGlassSessions" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "OrgId" TEXT NOT NULL, "SessionNo" TEXT NOT NULL, "UserKey" TEXT NOT NULL, "RoleCode" TEXT NOT NULL, "ScopeUnitCode" TEXT NULL, "IncidentTicketNo" TEXT NOT NULL DEFAULT '', "Reason" TEXT NOT NULL DEFAULT '', "DurationMinutes" INTEGER NOT NULL DEFAULT 120, "Status" TEXT NOT NULL DEFAULT 'REQUESTED', "RequestedBy" TEXT NOT NULL DEFAULT '', "FirstApprover" TEXT NULL, "FirstApprovedAtUtc" TEXT NULL, "SecondApprover" TEXT NULL, "SecondApprovedAtUtc" TEXT NULL, "ActivatedAtUtc" TEXT NULL, "ExpiresAtUtc" TEXT NULL, "ClosedAtUtc" TEXT NULL, "PostReviewBy" TEXT NULL, "PostReviewAtUtc" TEXT NULL, "PostReviewStatus" TEXT NULL, "PostReviewNotes" TEXT NULL, "CreatedAtUtc" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);""",
+                """CREATE UNIQUE INDEX IF NOT EXISTS "IX_BreakGlassSessions_OrgId_SessionNo" ON "BreakGlassSessions" ("OrgId", "SessionNo");"""
+            });
+        }
+    }
+
+    private static async Task ExecuteDdlStatementsAsync(AppDbContext db, IEnumerable<string> statements)
+    {
+        var conn = db.Database.GetDbConnection();
+        var wasOpen = conn.State == System.Data.ConnectionState.Open;
+        if (!wasOpen) await conn.OpenAsync();
+        try
+        {
+            foreach (var sql in statements)
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = sql;
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
+        finally
+        {
+            if (!wasOpen) await conn.CloseAsync();
         }
     }
 
@@ -714,23 +816,23 @@ public static class Seeder
         if (!wasOpen) await conn.OpenAsync();
         try
         {
-            using var cmd = conn.CreateCommand();
+            await using var cmd = conn.CreateCommand();
             cmd.CommandText = $"PRAGMA table_info(\"{table}\");";
-            using var reader = await cmd.ExecuteReaderAsync();
+            await using var reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync()) existing.Add(reader.GetString(1));
-        }
-        finally { if (!wasOpen) await conn.CloseAsync(); }
 
-        if (existing.Count == 0) return;
+            if (existing.Count == 0) return;
 
-        foreach (var (col, def) in columns)
-        {
-            if (!existing.Contains(col))
+            foreach (var (col, def) in columns)
             {
-#pragma warning disable EF1002
-                await db.Database.ExecuteSqlRawAsync($"ALTER TABLE \"{table}\" ADD COLUMN \"{col}\" {def};");
-#pragma warning restore EF1002
+                if (!existing.Contains(col))
+                {
+                    await using var alterCmd = conn.CreateCommand();
+                    alterCmd.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{col}\" {def};";
+                    await alterCmd.ExecuteNonQueryAsync();
+                }
             }
         }
+        finally { if (!wasOpen) await conn.CloseAsync(); }
     }
 }

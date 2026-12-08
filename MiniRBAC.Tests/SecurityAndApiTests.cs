@@ -135,4 +135,51 @@ public class SecurityAndApiTests(MiniRbacWebFactory factory) : IClassFixture<Min
         var pBytes = await pdf.Content.ReadAsByteArrayAsync();
         Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(pBytes[..5]));
     }
+
+    [Fact]
+    public async Task Wave2_3_BreakGlass_And_CampaignAuditPdf_And_BiHeatmap_Work()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-User", "admin@minisso.dev");
+
+        // Break-Glass list + create + L1 (different actor) + L2 (admin)
+        var listResp = await client.GetAsync("/api/v1/break-glass?page=1&pageSize=15");
+        Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
+        var listJson = await listResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(listJson.GetProperty("total").GetInt32() >= 4);
+
+        var createResp = await client.PostAsJsonAsync("/api/v1/break-glass", new
+        {
+            userKey = "nam.vo@vinacore.vn",
+            roleCode = "ACCOUNTANT",
+            scopeUnitCode = "WH_BINHDUONG",
+            incidentTicketNo = "INC-8888",
+            reason = "Kiểm tra sự cố xuất hóa đơn khẩn cấp kho Bình Dương",
+            durationMinutes = 120
+        });
+        Assert.Equal(HttpStatusCode.OK, createResp.StatusCode);
+        var bgId = (await createResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
+
+        var l1Client = factory.CreateClient();
+        l1Client.DefaultRequestHeaders.Add("X-Test-User", "minh.ngo@vinacore.vn");
+        var l1Resp = await l1Client.PostAsJsonAsync($"/api/v1/break-glass/{bgId}/approve-l1", new { comment = "Duyệt L1" });
+        Assert.Equal(HttpStatusCode.OK, l1Resp.StatusCode);
+
+        var l2Resp = await client.PostAsJsonAsync($"/api/v1/break-glass/{bgId}/approve-l2", new { comment = "Duyệt L2" });
+        Assert.Equal(HttpStatusCode.OK, l2Resp.StatusCode);
+        Assert.Equal("ACTIVE_EMERGENCY", (await l2Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+
+        // Campaign Evidence PDF
+        var campsJson = await (await client.GetAsync("/api/v1/reviews/campaigns")).Content.ReadFromJsonAsync<JsonElement>();
+        var campId = campsJson.GetProperty("items")[0].GetProperty("id").GetInt64();
+        var campPdf = await client.GetAsync($"/api/v1/reviews/campaigns/{campId}/evidence.pdf");
+        Assert.Equal(HttpStatusCode.OK, campPdf.StatusCode);
+        var campBytes = await campPdf.Content.ReadAsByteArrayAsync();
+        Assert.Equal("%PDF-", System.Text.Encoding.ASCII.GetString(campBytes[..5]));
+
+        // BI Heatmap
+        var biJson = await (await client.GetAsync("/api/v1/reports/bi")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(biJson.GetProperty("sodRiskHeatmap").GetArrayLength() >= 4);
+        Assert.True(biJson.GetProperty("zeroTrustScorecard").GetProperty("overallZeroTrustScore").GetDouble() > 0);
+    }
 }

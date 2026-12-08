@@ -254,6 +254,83 @@ public class RbacServiceTests
             Assert.Equal(15, pagedPerms.GetProperty("pageSize").GetInt32());
             Assert.True(pagedPerms.GetProperty("total").GetInt32() >= 28);
             Assert.Equal(15, pagedPerms.GetProperty("items").GetArrayLength());
+
+            Assert.True(bi.TryGetProperty("sodRiskHeatmap", out var heatmap));
+            Assert.True(heatmap.GetArrayLength() >= 4);
+            Assert.True(bi.TryGetProperty("zeroTrustScorecard", out var zt));
+            Assert.True(zt.GetProperty("overallZeroTrustScore").GetDouble() > 0);
+        }
+    }
+
+    [Fact]
+    public async Task BreakGlass_DualApproval_AutoExpiry_And_MandatoryPostReview()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var created = ToJson(await svc.RequestBreakGlassAsync(
+                new BreakGlassCreateDto("khanh.bui@vinacore.vn", "ACCOUNTANT", "SR_HANOI", "INC-9999", "Sự cố hóa đơn khẩn cấp tại showroom cuối ngày", 120),
+                "khanh.bui@vinacore.vn"));
+            var bgId = created.GetProperty("id").GetInt64();
+            Assert.Equal("REQUESTED", created.GetProperty("status").GetString());
+
+            // Target user cannot self-approve L1
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.ApproveBreakGlassL1Async(bgId, null, "khanh.bui@vinacore.vn"));
+
+            var l1 = ToJson(await svc.ApproveBreakGlassL1Async(bgId, new BreakGlassApproveDto("Manager ok"), "minh.ngo@vinacore.vn"));
+            Assert.Equal("PENDING_L2", l1.GetProperty("status").GetString());
+
+            // Same approver cannot perform L2 without distinct co-approver
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.ApproveBreakGlassL2Async(bgId, new BreakGlassApproveDto("Self L2"), "minh.ngo@vinacore.vn"));
+
+            var l2 = ToJson(await svc.ApproveBreakGlassL2Async(bgId, new BreakGlassApproveDto("Security L2"), "admin@minisso.dev"));
+            Assert.Equal("ACTIVE_EMERGENCY", l2.GetProperty("status").GetString());
+
+            var chkDuring = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", "tester"));
+            Assert.True(chkDuring.GetProperty("allowed").GetBoolean());
+
+            // Advance past expiry -> moves to POST_REVIEW_PENDING and revokes role
+            var expired = await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(3));
+            Assert.True(expired >= 1);
+
+            var chkAfter = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", "tester"));
+            Assert.False(chkAfter.GetProperty("allowed").GetBoolean());
+
+            // Post-mortem review required & transitions to AUDITED_CLOSED
+            var reviewed = ToJson(await svc.PostReviewBreakGlassAsync(
+                bgId,
+                new BreakGlassPostReviewDto("PASSED", "Đã đối chiếu toàn bộ thao tác khớp với ticket INC-9999."),
+                "hanh.vu@vinacore.vn"));
+            Assert.Equal("AUDITED_CLOSED", reviewed.GetProperty("status").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task PolicySimulator_WhatIfRole_And_RecertificationEscalate_Work()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var sim = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("nam.vo@vinacore.vn", "PO.APPROVE", "WH_BINHDUONG", 50_000_000m, "10.0.0.1", 10, "other@vinacore.vn", true, "PO_APPROVER", true),
+                "tester"));
+            Assert.True(sim.GetProperty("allowed").GetBoolean());
+            Assert.True(sim.GetProperty("dryRun").GetBoolean());
+            Assert.Contains("PO_APPROVER", sim.GetProperty("effectiveRoles").EnumerateArray().Select(x => x.GetString()));
+
+            var detail = ToJson(await svc.CreateReviewCampaignAsync(
+                new ReviewCampaignCreateDto("REC-ESC-Q2", "Rà soát Q2", "Q2-2027", "All", 14),
+                "hanh.vu@vinacore.vn"));
+            var campId = detail.GetProperty("campaign").GetProperty("id").GetInt64();
+            var itemId = detail.GetProperty("items").EnumerateArray().First().GetProperty("id").GetInt64();
+
+            var esc = ToJson((await svc.DecideReviewItemAsync(campId,
+                new ReviewItemDecisionDto(itemId, "ESCALATE", "Cần DPO xem xét", "admin@minisso.dev"),
+                "hanh.vu@vinacore.vn"))!);
+            Assert.Equal("ESCALATE", esc.GetProperty("decision").GetString());
+            Assert.Equal("admin@minisso.dev", esc.GetProperty("escalateToUserKey").GetString());
         }
     }
 }
