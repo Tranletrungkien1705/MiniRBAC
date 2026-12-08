@@ -4,30 +4,40 @@ import { downloadBinary } from '../api';
 
 const NAV_GROUPS = [
   {
-    label: 'Điều hành & IGA Workflow',
+    label: 'Tầng 1 · Khởi tạo & Đầu vào (Input)',
     items: [
       { to: '/', label: 'Tổng quan An ninh', end: true },
-      { to: '/matrix', label: 'Ma trận Phân quyền' },
-      { to: '/access-requests', label: 'Yêu cầu Truy cập & JIT' },
-      { to: '/break-glass', label: 'Khẩn cấp Break-Glass' },
-      { to: '/sod-detector', label: 'Phát hiện Xung đột SoD' },
-      { to: '/policy-evaluator', label: 'Mô phỏng ABAC & What-If' },
-      { to: '/recertification', label: 'Rà soát Định kỳ Theo Quý' },
-      { to: '/reports', label: 'Zero-Trust & SoD Heatmap BI' },
-      { to: '/audit-logs', label: 'Nhật ký Bất biến' }
+      { to: '/masters/orgs', label: 'Tổ chức & Thuê bao' },
+      { to: '/masters/scopes', label: 'Ứng dụng & Cây Phạm vi' },
+      { to: '/masters/users', label: 'Danh bạ Nhân sự' },
+      { to: '/masters/roles', label: 'Vai trò & Phân cấp' },
+      { to: '/masters/permissions', label: 'Quyền & Nhãn PII' }
     ]
   },
   {
-    label: 'Danh mục Master Data',
+    label: 'Tầng 2 · Xử lý Ma trận & JIT (Process)',
     items: [
-      { to: '/masters/roles', label: 'Vai trò & Phân cấp' },
-      { to: '/masters/permissions', label: 'Quyền & Nhãn PII' },
-      { to: '/masters/scopes', label: 'Phạm vi Đơn vị & Kho' },
-      { to: '/masters/users', label: 'Danh bạ Nhân sự' },
-      { to: '/masters/assignments', label: 'Gán Vai trò & JIT' },
+      { to: '/matrix', label: 'Ma trận Phân quyền & ABAC' },
+      { to: '/access-requests', label: 'Yêu cầu Truy cập & Check SoD' },
+      { to: '/masters/assignments', label: 'Gán Vai trò & Quyền JIT' },
+      { to: '/masters/abac-policies', label: 'Chính sách ABAC' }
+    ]
+  },
+  {
+    label: 'Tầng 3 · Phê duyệt, Break-Glass & SoD',
+    items: [
+      { to: '/break-glass', label: 'Khẩn cấp Break-Glass & 24h' },
+      { to: '/sod-detector', label: 'Xung đột SoD & Quyền Ngủ đông' },
       { to: '/masters/sod-rules', label: 'Quy tắc Xung đột SoD' },
-      { to: '/masters/abac-policies', label: 'Chính sách ABAC' },
-      { to: '/masters/orgs', label: 'Tổ chức & Thuê bao' }
+      { to: '/recertification', label: 'Rà soát Định kỳ Theo Quý' }
+    ]
+  },
+  {
+    label: 'Tầng 4 · Kiểm soát PDP, NĐ 13 & BI',
+    items: [
+      { to: '/policy-evaluator', label: 'Mô phỏng PDP & Dữ liệu NĐ 13' },
+      { to: '/audit-logs', label: 'Nhật ký Bất biến' },
+      { to: '/reports', label: 'Zero-Trust & SoD Heatmap BI' }
     ]
   }
 ];

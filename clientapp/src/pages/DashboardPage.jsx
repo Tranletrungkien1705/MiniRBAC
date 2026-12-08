@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { apiFetch } from '../api';
+import { VinaWorkflowMap } from '../vinacore-ui';
 import { GaugeRing, HorizontalModuleChart, HorizontalRoleBarChart } from '../components/Charts';
 
 export function DashboardPage({ onNotify }) {
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activeStepId, setActiveStepId] = useState('b1-scopes');
 
   const load = async () => {
     setLoading(true);
@@ -21,11 +24,114 @@ export function DashboardPage({ onNotify }) {
 
   useEffect(() => { load(); }, []);
 
+  const workflowSteps = useMemo(() => {
+    const d = data || {};
+    const sodCount = Number(d.sodViolationsCount || 0);
+    const pendingJit = Number(d.pendingJitRequests || 0);
+    return [
+      {
+        id: 'b1-scopes',
+        stepNo: 1,
+        phase: 'input',
+        title: 'Ứng dụng Vệ tinh & Cây Phạm vi Đơn vị',
+        subtitle: 'Quản trị cấu trúc Tenant, ứng dụng vệ tinh & cây đơn vị/kho',
+        role: 'Quản trị',
+        count: d.usersCount ?? 0,
+        countLabel: 'nhân sự',
+        status: 'ok',
+        route: '/masters/scopes'
+      },
+      {
+        id: 'b2-matrix',
+        stepNo: 2,
+        phase: 'input',
+        title: 'Ma trận Vai trò, Quyền & Quy tắc ABAC',
+        subtitle: 'Thiết lập cặp quyền RBAC, nhãn PII & ràng buộc ABAC',
+        role: 'Bảo mật',
+        count: d.grantsCount ?? 0,
+        countLabel: 'quyền cấp',
+        status: 'ok',
+        route: '/matrix'
+      },
+      {
+        id: 'b3-request',
+        stepNo: 3,
+        phase: 'process',
+        title: 'Yêu cầu Cấp quyền Tự phục vụ & Check SoD',
+        subtitle: 'Nhân sự gửi phiếu tự phục vụ kèm kiểm tra xung đột SoD tức thì',
+        role: 'Nhân viên',
+        count: pendingJit,
+        countLabel: 'chờ duyệt',
+        status: pendingJit > 0 ? 'warn' : 'ok',
+        route: '/access-requests'
+      },
+      {
+        id: 'b4-jit',
+        stepNo: 4,
+        phase: 'approve',
+        title: 'Phê duyệt Đa tầng & Quyền JIT Tự hết hạn',
+        subtitle: 'Duyệt đa cấp theo phạm vi và tự động thu hồi khi hết hạn JIT',
+        role: 'Quản lý',
+        count: d.activeJitGrants ?? 0,
+        countLabel: 'JIT mở',
+        status: 'ok',
+        route: '/masters/assignments'
+      },
+      {
+        id: 'b5-breakglass',
+        stepNo: 5,
+        phase: 'approve',
+        title: 'Khẩn cấp Break-Glass & Hậu kiểm 24h',
+        subtitle: 'Kích hoạt nâng quyền khẩn cấp có ghi nhật ký và hậu kiểm 24h',
+        role: 'CISO',
+        countLabel: 'SLA 24h',
+        status: 'warn',
+        route: '/break-glass'
+      },
+      {
+        id: 'b6-pdp',
+        stepNo: 6,
+        phase: 'finance',
+        phaseLabel: '4. Kiểm soát & NĐ 13',
+        title: 'Mô phỏng PDP & Kiểm soát Dữ liệu NĐ 13',
+        subtitle: 'Mô phỏng quyết định ALLOW/DENY & bảo vệ dữ liệu cá nhân',
+        role: 'Kiểm toán',
+        count: (Number(d.allowChecks || 0) + Number(d.denyChecks || 0)),
+        countLabel: 'lượt PDP',
+        status: 'ok',
+        route: '/policy-evaluator'
+      },
+      {
+        id: 'b7-sod',
+        stepNo: 7,
+        phase: 'done',
+        title: 'Xung đột SoD & Quyền Ngủ đông',
+        subtitle: 'Phát hiện xung đột phân tách nhiệm vụ & rà soát quyền ngủ đông',
+        role: 'Lãnh đạo',
+        count: sodCount,
+        countLabel: 'xung đột',
+        status: sodCount > 0 ? 'danger' : 'ok',
+        route: '/sod-detector'
+      }
+    ];
+  }, [data]);
+
   if (loading && !data) return <div className="card">Đang tải tổng quan an ninh RBAC...</div>;
   if (!data) return null;
 
   return (
     <div>
+      <VinaWorkflowMap
+        title="Luồng Quản trị Truy cập Zero-Trust & IGA (7 Bước)"
+        subtitle="Từ Cây Phạm vi & Ma trận ABAC → Yêu cầu Tự phục vụ → Phê duyệt JIT → Break-Glass → Mô phỏng PDP NĐ 13 → Xử lý Xung đột SoD."
+        steps={workflowSteps}
+        activeStepId={activeStepId}
+        onSelectStep={(step) => {
+          setActiveStepId(step.id);
+          if (step?.route) navigate(step.route);
+        }}
+      />
+
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">Vai trò / Quyền</div>
