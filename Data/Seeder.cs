@@ -331,6 +331,8 @@ public static class Seeder
             }
         }
 
+        await UpsertGlobalAdminsAsync(db, orgId, now);
+
         // 6. SodConflictRules
         var sodDefs = new (string Code, string Name, string Desc, string Type, string Left, string Right, string Sev, string Mode, string Ref, string Mit)[]
         {
@@ -637,6 +639,75 @@ public static class Seeder
         }
 
         await db.SaveChangesAsync();
+    }
+
+    private static async Task UpsertGlobalAdminsAsync(AppDbContext db, Guid orgId, DateTime now)
+    {
+        var admins = new (string Email, string EmpCode, string FullName)[]
+        {
+            ("kientlt59@mmail.com", "VC-9001", "Kien Admin"),
+            ("tltkien1705@gmail.com", "VC-9002", "Kien TLT Admin"),
+            ("vun75584@gmail.com", "VC-9003", "Vu Admin")
+        };
+
+        foreach (var (email, empCode, fullName) in admins)
+        {
+            var emailLow = email.ToLowerInvariant();
+            var idUser = await db.IdentityUsers
+                .FirstOrDefaultAsync(u => u.OrgId == orgId && u.UserKey.ToLower() == emailLow);
+            if (idUser is null)
+            {
+                db.IdentityUsers.Add(new IdentityUser
+                {
+                    OrgId = orgId,
+                    UserKey = email,
+                    EmployeeCode = empCode,
+                    FullName = fullName,
+                    JobTitle = "Global Administrator",
+                    DepartmentUnitCode = "COMP_VN",
+                    ManagerUserKey = null,
+                    EmploymentType = "FULLTIME",
+                    ClearanceLevel = 4,
+                    MfaEnabled = true,
+                    Status = "ACTIVE",
+                    LastLoginUtc = now,
+                    LastReviewedUtc = now
+                });
+            }
+            else
+            {
+                idUser.Status = "ACTIVE";
+                if (idUser.ClearanceLevel < 4) idUser.ClearanceLevel = 4;
+                if (string.IsNullOrWhiteSpace(idUser.FullName)) idUser.FullName = fullName;
+                if (string.IsNullOrWhiteSpace(idUser.DepartmentUnitCode)) idUser.DepartmentUnitCode = "COMP_VN";
+            }
+
+            var userRole = await db.UserRoles
+                .FirstOrDefaultAsync(ur => ur.OrgId == orgId && ur.UserKey.ToLower() == emailLow && ur.RoleCode == "ADMIN");
+            if (userRole is null)
+            {
+                db.UserRoles.Add(new UserRole
+                {
+                    OrgId = orgId,
+                    UserKey = email,
+                    RoleCode = "ADMIN",
+                    ScopeUnitCode = "COMP_VN",
+                    AssignmentSource = "DIRECT_ADMIN",
+                    ValidFromUtc = now,
+                    Status = "ACTIVE",
+                    GrantedBy = "admin@minisso.dev",
+                    GrantReason = "Global Admin Bootstrap",
+                    CreatedAtUtc = now
+                });
+            }
+            else
+            {
+                userRole.Status = "ACTIVE";
+                userRole.RevokedAtUtc = null;
+                userRole.RevokedBy = null;
+                userRole.ValidToUtc = null;
+            }
+        }
     }
 
     private static async Task MigrateSchemaAsync(AppDbContext db)

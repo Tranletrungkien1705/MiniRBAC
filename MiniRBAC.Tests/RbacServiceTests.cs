@@ -333,4 +333,44 @@ public class RbacServiceTests
             Assert.Equal("admin@minisso.dev", esc.GetProperty("escalateToUserKey").GetString());
         }
     }
+
+    [Fact]
+    public async Task GlobalAdminAccounts_SeededIdempotently_InIdentityUsersAndUserRoles()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            var expectedAdmins = new[] { "kientlt59@mmail.com", "tltkien1705@gmail.com", "vun75584@gmail.com" };
+            foreach (var email in expectedAdmins)
+            {
+                var idUser = await db.IdentityUsers.FirstOrDefaultAsync(u => u.OrgId == TenantContext.DefaultOrgId && u.UserKey == email);
+                Assert.NotNull(idUser);
+                Assert.Equal("ACTIVE", idUser!.Status);
+
+                var ur = await db.UserRoles.FirstOrDefaultAsync(r => r.OrgId == TenantContext.DefaultOrgId && r.UserKey == email && r.RoleCode == "ADMIN");
+                Assert.NotNull(ur);
+                Assert.Equal("ACTIVE", ur!.Status);
+
+                var eff = ToJson(await svc.EffectiveAsync(email));
+                Assert.Contains("ADMIN", eff.GetProperty("roles").EnumerateArray().Select(x => x.GetString()));
+                Assert.Contains("RBAC.POLICY.MANAGE", eff.GetProperty("permissions").EnumerateArray().Select(x => x.GetString()));
+            }
+
+            // Re-seeding on existing DB with suspended/revoked state restores ACTIVE ADMIN without duplicates
+            var firstId = await db.IdentityUsers.FirstAsync(u => u.UserKey == "kientlt59@mmail.com");
+            var firstRole = await db.UserRoles.FirstAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN");
+            firstId.Status = "SUSPENDED";
+            firstRole.Status = "REVOKED";
+            await db.SaveChangesAsync();
+
+            await Seeder.SeedAsync(db);
+
+            var restoredId = await db.IdentityUsers.AsNoTracking().FirstAsync(u => u.UserKey == "kientlt59@mmail.com");
+            var restoredRole = await db.UserRoles.AsNoTracking().FirstAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN");
+            Assert.Equal("ACTIVE", restoredId.Status);
+            Assert.Equal("ACTIVE", restoredRole.Status);
+            Assert.Equal(1, await db.IdentityUsers.CountAsync(u => u.UserKey == "kientlt59@mmail.com"));
+            Assert.Equal(1, await db.UserRoles.CountAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN"));
+        }
+    }
 }
