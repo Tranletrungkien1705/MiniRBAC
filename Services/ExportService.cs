@@ -429,8 +429,11 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         return ($"minirbac-audit-matrix-{DateTime.Now:yyyyMMdd}.pdf", ms.ToArray());
     }
 
-    private static string Truncate(string s, int max) =>
-        s.Length <= max ? s : s[..(max - 1)] + "…";
+    private static string Truncate(string? s, int max)
+    {
+        if (string.IsNullOrEmpty(s)) return "—";
+        return s.Length <= max ? s : s[..(max - 1)] + "…";
+    }
 
     private static void StyleHeaderRow(IXLWorksheet ws, (string Title, double Width)[] headers)
     {
@@ -572,7 +575,7 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
                 var bg = r % 2 == 1 ? _altBrush : XBrushes.White;
                 for (int c = 0; c < columns.Length; c++)
                 {
-                    string val = c < rows[r].Length ? rows[r][c] : "";
+                    string val = (c < rows[r].Length ? rows[r][c] : null) ?? "";
                     _gfx.DrawRectangle(_borderPen, bg, x, _y, columns[c].Width, rowH);
                     var brush = val is "ALLOW" or "Đạt chuẩn" ? _okBrush
                               : val is "DENY" or "CẢNH BÁO SoD" ? _errBrush
