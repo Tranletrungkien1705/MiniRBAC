@@ -34,12 +34,8 @@ const ROUTE_TITLES = {
   '/masters/orgs': 'Master Tổ chức & Thuê bao'
 };
 
-function SsoLoginGate({ ssoAuthority, ssoError }) {
+function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
   const ssoBase = (ssoAuthority || 'https://minisso.onrender.com').replace(/\/$/, '');
-  const returnTo = typeof window !== 'undefined'
-    ? `${window.location.pathname}${window.location.search}`
-    : '/';
-
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', padding: 16 }}>
       <div className="card" style={{ maxWidth: 460, width: '100%', padding: 28, textAlign: 'center' }}>
@@ -59,13 +55,14 @@ function SsoLoginGate({ ssoAuthority, ssoError }) {
           </div>
         )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <a
-            href={`/api/auth/sso/login?returnTo=${encodeURIComponent(returnTo)}`}
+          <button
+            type="button"
+            onClick={onLogin}
             className="btn btn-primary"
-            style={{ justifyContent: 'center', padding: '11px 16px', fontSize: 14, textDecoration: 'none' }}
+            style={{ justifyContent: 'center', padding: '11px 16px', fontSize: 14 }}
           >
             Đăng nhập tập trung qua MiniSSO
-          </a>
+          </button>
           <a
             href={`${ssoBase}/register`}
             className="btn"
@@ -87,9 +84,13 @@ function SsoLoginGate({ ssoAuthority, ssoError }) {
 
 function AppInner() {
   const location = useLocation();
-  const [session, setSession] = useState(null);
+  const [session, setSession] = useState({ checked: false, authenticated: false });
   const [ssoAuthority, setSsoAuthority] = useState('https://minisso.onrender.com');
-  const [ssoError, setSsoError] = useState('');
+  const [ssoError, setSsoError] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const err = new URLSearchParams(window.location.search).get('sso_error');
+    return err ? `Đăng nhập MiniSSO không thành công (${err}). Vui lòng thử lại.` : '';
+  });
   const [orgs, setOrgs] = useState([]);
   const [currentOrgId, setCurrentOrgId] = useState('');
   const [toast, setToast] = useState(null);
@@ -110,25 +111,23 @@ function AppInner() {
   const checkSession = useCallback(async () => {
     try {
       const s = await apiFetch('/api/auth/session');
-      setSession(s);
+      setSession({ ...s, checked: true });
       if (s?.ssoAuthority) setSsoAuthority(s.ssoAuthority);
-      if (s.authenticated) await loadOrgs();
+      if (s?.authenticated) await loadOrgs();
     } catch {
-      setSession({ authenticated: false });
+      setSession({ authenticated: false, checked: true });
     }
   }, [loadOrgs]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const err = params.get('sso_error');
-    if (err) {
-      setSsoError(`Đăng nhập MiniSSO không thành công (${err}). Vui lòng thử lại.`);
+    if (params.has('sso_error')) {
       params.delete('sso_error');
       const next = params.toString();
       window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
     }
     setUnauthorizedHandler(() => {
-      setSession({ authenticated: false });
+      setSession({ authenticated: false, checked: true });
     });
     apiFetch('/api/auth/config')
       .then((cfg) => { if (cfg?.ssoAuthority) setSsoAuthority(cfg.ssoAuthority); })
@@ -151,24 +150,43 @@ function AppInner() {
     try {
       const res = await apiFetch('/api/auth/logout', { method: 'POST' });
       if (res?.ssoLogoutUrl) {
-        window.location.href = res.ssoLogoutUrl;
+        window.location.assign(res.ssoLogoutUrl);
         return;
       }
     } catch {}
-    setSession({ authenticated: false });
+    setSession({ authenticated: false, checked: true });
   };
 
-  if (session === null) {
-    return <div style={{ padding: 40, textAlign: 'center' }}>Đang khởi tạo MiniRBAC React SPA...</div>;
+  const startSsoLogin = useCallback(() => {
+    const base = session?.ssoLoginUrl || '/api/auth/sso/login';
+    const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
+    window.location.assign(`${base}${base.includes('?') ? '&' : '?'}returnTo=${returnTo}`);
+  }, [session?.ssoLoginUrl]);
+
+  useEffect(() => {
+    if (session.checked && !session.authenticated && !ssoError) {
+      startSsoLogin();
+    }
+  }, [session.checked, session.authenticated, ssoError, startSsoLogin]);
+
+  if (!session.checked || (!session.authenticated && !ssoError)) {
+    return (
+      <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#0f172a', color: '#e2e8f0', padding: 16, textAlign: 'center' }}>
+        Đang đồng bộ phiên đăng nhập tập trung MiniSSO...
+      </div>
+    );
+  }
+
+  if (!session.authenticated) {
+    return <SsoLoginGate ssoAuthority={ssoAuthority} ssoError={ssoError} onLogin={startSsoLogin} />;
   }
 
   const pageTitle = ROUTE_TITLES[location.pathname] || 'MiniRBAC Governance';
 
   return (
     <>
-      {!session.authenticated ? (
-        <SsoLoginGate ssoAuthority={ssoAuthority} ssoError={ssoError} />
-      ) : (
+      {(
+
         <Layout
           session={session}
           orgs={orgs}

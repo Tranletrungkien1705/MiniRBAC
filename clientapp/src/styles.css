@@ -523,12 +523,43 @@ tr:hover td {
   cursor: pointer;
 }
 
+.sidebar {
+  transition: width 0.2s ease, opacity 0.2s ease;
+}
+
 .sidebar.collapsed {
   width: 0;
   min-width: 0;
   padding: 0;
-  border-right: none;
+  border: 0;
   overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nav-group-toggle {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+}
+
+.nav-group-toggle:hover {
+  color: #cbd5e1;
+}
+
+.page-subbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
 }
 
 .sidebar-close {
@@ -579,6 +610,8 @@ svg {
     min-width: 0;
     border-right: 1px solid #1e293b;
     overflow-y: auto;
+    opacity: 1;
+    pointer-events: auto;
     z-index: 1200;
     transform: translateX(-100%);
     transition: transform 0.22s ease;

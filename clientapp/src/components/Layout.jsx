@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useVinaPageExportContext } from '../vinacore-ui';
 import { ModalBackdrop } from './BackdropOverlay';
 
@@ -43,6 +43,25 @@ const NAV_GROUPS = [
   }
 ];
 
+// Only tabular / report / voucher screens may show page-level export buttons.
+const EXPORT_ROUTE_PREFIXES = [
+  '/masters/',
+  '/matrix',
+  '/access-requests',
+  '/break-glass',
+  '/sod-detector',
+  '/recertification',
+  '/reports',
+  '/audit-logs'
+];
+
+function findActiveGroupLabel(pathname) {
+  const g = NAV_GROUPS.find((grp) =>
+    grp.items.some((i) => (i.end ? pathname === i.to : pathname === i.to || pathname.startsWith(`${i.to}/`)))
+  );
+  return g ? g.label : NAV_GROUPS[0].label;
+}
+
 export function Layout({
   session,
   orgs,
@@ -60,6 +79,20 @@ export function Layout({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const pageExport = useVinaPageExportContext();
+  const { pathname } = useLocation();
+  const [openGroups, setOpenGroups] = useState(() => [findActiveGroupLabel(pathname)]);
+
+  useEffect(() => {
+    const label = findActiveGroupLabel(pathname);
+    setOpenGroups((prev) => (prev.includes(label) ? prev : [...prev, label]));
+  }, [pathname]);
+
+  const toggleGroup = (label) =>
+    setOpenGroups((prev) => (prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label]));
+
+  const exportAllowed = EXPORT_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
+  const canExcel = exportAllowed && !!pageExport?.onExportExcel;
+  const canPdf = exportAllowed && !!pageExport?.onExportPdf;
 
   const filteredGroups = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -95,7 +128,7 @@ export function Layout({
   const userLabel = session?.name || session?.email || 'Admin';
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       {mobileNavOpen && (
         <div
           className="mobile-nav-backdrop"
@@ -133,10 +166,20 @@ export function Layout({
           />
         </div>
 
-        {filteredGroups.map((group) => (
+        {filteredGroups.map((group) => {
+          const isOpen = navQuery.trim() !== '' || openGroups.includes(group.label);
+          return (
           <div className="nav-group" key={group.label}>
-            <div className="nav-group-label">{group.label}</div>
-            {group.items.map((item) => (
+            <button
+              type="button"
+              className="nav-group-label nav-group-toggle"
+              aria-expanded={isOpen}
+              onClick={() => toggleGroup(group.label)}
+            >
+              <span>{group.label}</span>
+              <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+            </button>
+            {isOpen && group.items.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -148,7 +191,8 @@ export function Layout({
               </NavLink>
             ))}
           </div>
-        ))}
+          );
+        })}
       </aside>
 
       <div className="main-col">
@@ -170,7 +214,7 @@ export function Layout({
               title="Thu gọn / mở thanh bên"
               onClick={() => setSidebarCollapsed((v) => !v)}
             >
-              ☰
+              {sidebarCollapsed ? '☰' : '⇄'}
             </button>
             <h1 className="topbar-title">{pageTitle}</h1>
             {orgs?.length > 0 && (
@@ -192,24 +236,6 @@ export function Layout({
           <div className="topbar-actions">
             <button
               type="button"
-              className="btn btn-outline-teal"
-              disabled={exportBusy || !pageExport?.onExportExcel}
-              title={pageExport?.title ? `Xuất Excel màn hình: ${pageExport.title}` : 'Xuất Excel (.xlsx)'}
-              onClick={() => handleExport('xlsx')}
-            >
-              Xuất Excel (.xlsx)
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={exportBusy || !pageExport?.onExportPdf}
-              title={pageExport?.title ? `Xuất PDF màn hình: ${pageExport.title}` : 'In / Tải PDF'}
-              onClick={() => handleExport('pdf')}
-            >
-              In / Tải PDF
-            </button>
-            <button
-              type="button"
               className="btn btn-sm"
               title="Thông tin tài khoản MiniSSO"
               onClick={() => setAccountOpen(true)}
@@ -222,7 +248,35 @@ export function Layout({
           </div>
         </header>
 
-        <main className="page-content">{children}</main>
+        <main className="page-content">
+          {(canExcel || canPdf) && (
+            <div className="page-subbar">
+              {canExcel && (
+                <button
+                  type="button"
+                  className="btn btn-outline-teal"
+                  disabled={exportBusy}
+                  title={pageExport?.title ? `Xuất Excel màn hình: ${pageExport.title}` : 'Xuất Excel (.xlsx)'}
+                  onClick={() => handleExport('xlsx')}
+                >
+                  Xuất Excel (.xlsx)
+                </button>
+              )}
+              {canPdf && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={exportBusy}
+                  title={pageExport?.title ? `Xuất PDF màn hình: ${pageExport.title}` : 'In / Tải PDF'}
+                  onClick={() => handleExport('pdf')}
+                >
+                  In / Tải PDF
+                </button>
+              )}
+            </div>
+          )}
+          {children}
+        </main>
       </div>
 
       {accountOpen && (
