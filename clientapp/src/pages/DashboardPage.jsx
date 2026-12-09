@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { apiFetch } from '../api';
-import { VinaWorkflowMap } from '../vinacore-ui';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
+import { useVinaPageExport, VinaWorkflowMap } from '../vinacore-ui';
 import { GaugeRing, HorizontalModuleChart, HorizontalRoleBarChart } from '../components/Charts';
 
 export function DashboardPage({ onNotify }) {
@@ -23,6 +23,46 @@ export function DashboardPage({ onNotify }) {
   };
 
   useEffect(() => { load(); }, []);
+
+  useVinaPageExport({
+    title: 'Tổng quan An ninh Phân quyền',
+    onExportExcel: () => {
+      const audits = data?.recentAudits || [];
+      return exportTableXlsx(
+        'Tổng quan An ninh Phân quyền & Nhật ký Kiểm toán Gần nhất',
+        'TongQuanAnNinh',
+        ['Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả'],
+        audits.map((a) => [
+          new Date(a.createdAt).toLocaleString('vi-VN'),
+          a.action,
+          a.actor || '',
+          a.target || '',
+          a.detail || '—',
+          a.allowed === true ? 'ALLOW' : a.allowed === false ? 'DENY' : 'INFO'
+        ]),
+        'tong-quan-an-ninh-rbac',
+        data ? `Vai trò: ${data.rolesCount} · Quyền: ${data.permsCount} · Xung đột SoD: ${data.sodViolationsCount} · JIT mở: ${data.activeJitGrants}` : ''
+      );
+    },
+    onExportPdf: () => {
+      const audits = data?.recentAudits || [];
+      return exportTablePdf(
+        'TỔNG QUAN AN NINH PHÂN QUYỀN & NHẬT KÝ KIỂM TOÁN',
+        data ? `Vai trò: ${data.rolesCount} | Quyền: ${data.permsCount} | Xung đột SoD: ${data.sodViolationsCount} | Least-Privilege: ${data.leastPrivilegeCoveragePct}%` : 'MiniRBAC Zero-Trust Overview',
+        ['Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả'],
+        audits.map((a) => [
+          new Date(a.createdAt).toLocaleString('vi-VN'),
+          a.action,
+          a.actor || '',
+          a.target || '',
+          a.detail || '—',
+          a.allowed === true ? 'ALLOW' : a.allowed === false ? 'DENY' : 'INFO'
+        ]),
+        true,
+        'tong-quan-an-ninh-rbac'
+      );
+    }
+  }, [data]);
 
   const workflowSteps = useMemo(() => {
     const d = data || {};

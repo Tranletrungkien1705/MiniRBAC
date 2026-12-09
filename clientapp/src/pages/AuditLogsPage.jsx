@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { DataToolbar } from '../components/DataToolbar';
+import { useVinaPageExport } from '../vinacore-ui';
 
 export function AuditLogsPage({ onNotify }) {
   const [data, setData] = useState({ items: [], actions: [], total: 0, page: 1, pageSize: 15, totalPages: 1 });
@@ -28,6 +29,33 @@ export function AuditLogsPage({ onNotify }) {
   };
 
   useEffect(() => { load(); }, [q, action, result, page, pageSize]);
+
+  useVinaPageExport({
+    title: 'Nhật ký Kiểm toán Bất biến',
+    onExportExcel: () => exportTableXlsx(
+      'Nhật ký Kiểm toán Bất biến (Append-Only SHA-256 Hash Chain)',
+      'NhatKyKiemToan',
+      ['ID', 'Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả', 'EntryHash (SHA-256)'],
+      (data.items || []).map((a) => [
+        String(a.id), new Date(a.createdAt).toLocaleString('vi-VN'), a.action, a.actor || '',
+        a.target || '', a.detail || '—', a.allowed === true ? 'ALLOW' : a.allowed === false ? 'DENY' : 'INFO',
+        a.entryHash || '—'
+      ]),
+      'nhat-ky-kiem-toan-sha256',
+      `Trang ${data.page}/${data.totalPages} · Tổng ${data.total} bản ghi nhật ký`
+    ),
+    onExportPdf: () => exportTablePdf(
+      'NHẬT KÝ KIỂM TOÁN BẤT BIẾN (SHA-256 HASH CHAIN)',
+      `Trang ${data.page}/${data.totalPages} · Tổng ${data.total} bản ghi`,
+      ['ID', 'Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả'],
+      (data.items || []).map((a) => [
+        String(a.id), new Date(a.createdAt).toLocaleString('vi-VN'), a.action, a.actor || '',
+        a.target || '', a.detail || '—', a.allowed === true ? 'ALLOW' : a.allowed === false ? 'DENY' : 'INFO'
+      ]),
+      true,
+      'nhat-ky-kiem-toan-sha256'
+    )
+  }, [data]);
 
   const verifyChain = async () => {
     try {

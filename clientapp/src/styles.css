@@ -508,6 +508,29 @@ tr:hover td {
   cursor: pointer;
 }
 
+.sidebar-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.sidebar.collapsed {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border-right: none;
+  overflow: hidden;
+}
+
 .sidebar-close {
   display: none;
   width: 34px;
@@ -541,19 +564,28 @@ svg {
     display: inline-flex;
   }
 
-  .sidebar {
+  .sidebar-toggle-btn {
+    display: none;
+  }
+
+  .sidebar,
+  .sidebar.collapsed {
     position: fixed;
     top: 0;
     left: 0;
     bottom: 0;
     height: 100dvh;
     width: min(290px, 84vw);
+    min-width: 0;
+    border-right: 1px solid #1e293b;
+    overflow-y: auto;
     z-index: 1200;
     transform: translateX(-100%);
     transition: transform 0.22s ease;
   }
 
-  .sidebar.mobile-open {
+  .sidebar.mobile-open,
+  .sidebar.collapsed.mobile-open {
     transform: translateX(0);
   }
 

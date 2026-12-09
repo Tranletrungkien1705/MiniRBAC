@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { DataToolbar } from '../components/DataToolbar';
+import { useVinaPageExport } from '../vinacore-ui';
 
 export function MatrixPage({ onNotify }) {
   const [matrix, setMatrix] = useState({ roles: [], permissions: [], grants: [] });
@@ -44,6 +45,42 @@ export function MatrixPage({ onNotify }) {
   const totalPages = Math.max(1, Math.ceil(filteredPerms.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageRows = filteredPerms.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  useVinaPageExport({
+    title: 'Ma trận Phân quyền RBAC',
+    onExportExcel: () => {
+      const roles = matrix.roles || [];
+      const headers = ['Mã quyền', 'Mô tả', 'Phân hệ', 'PII', ...roles.map((r) => r.code)];
+      const rows = filteredPerms.map((p) => [
+        p.code, p.name, p.module || 'General', p.dataClassification || 'INTERNAL',
+        ...roles.map((r) => (grantSet.has(`${r.code}::${p.code}`) ? 'ALLOW' : '—'))
+      ]);
+      return exportTableXlsx(
+        'Ma trận Phân quyền RBAC (Vai trò × Quyền chức năng)',
+        'MaTranRBAC',
+        headers,
+        rows,
+        'ma-tran-phan-quyen-rbac',
+        `Tổng ${filteredPerms.length} quyền × ${roles.length} vai trò`
+      );
+    },
+    onExportPdf: () => {
+      const roles = matrix.roles || [];
+      const headers = ['Mã quyền', 'Phân hệ', 'PII', ...roles.map((r) => r.code)];
+      const rows = filteredPerms.map((p) => [
+        p.code, p.module || 'General', p.dataClassification || 'INTERNAL',
+        ...roles.map((r) => (grantSet.has(`${r.code}::${p.code}`) ? 'ALLOW' : '—'))
+      ]);
+      return exportTablePdf(
+        'MA TRẬN PHÂN QUYỀN RBAC (VAI TRÒ × QUYỀN)',
+        `Tổng ${filteredPerms.length} quyền × ${roles.length} vai trò${moduleFilter ? ` · Phân hệ: ${moduleFilter}` : ''}`,
+        headers,
+        rows,
+        true,
+        'ma-tran-phan-quyen-rbac'
+      );
+    }
+  }, [matrix, filteredPerms, grantSet, moduleFilter]);
 
   const toggleGrant = async (roleCode, permCode) => {
     const key = `${roleCode}::${permCode}`;

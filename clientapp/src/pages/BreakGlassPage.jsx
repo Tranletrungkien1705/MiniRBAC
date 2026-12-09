@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
+import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
+import { useVinaPageExport } from '../vinacore-ui';
 
 const STATUS_BADGE = {
   REQUESTED: 'badge-blue',
@@ -152,6 +154,33 @@ export function BreakGlassPage({ onNotify }) {
   };
 
   const sum = data.summary || {};
+
+  useVinaPageExport({
+    title: 'Nâng quyền Khẩn cấp Break-Glass',
+    onExportExcel: () => exportTableXlsx(
+      'Hồ sơ Nâng quyền Khẩn cấp Break-Glass (Time-Boxed & Hậu kiểm)',
+      'BreakGlass',
+      ['Mã phiên', 'Ticket ITSM', 'Nhân sự', 'Vai trò', 'Scope', 'Thời lượng', 'L1 duyệt', 'L2 duyệt', 'Trạng thái', 'Hậu kiểm', 'Lý do'],
+      (data.items || []).map((bg) => [
+        bg.sessionNo, bg.incidentTicketNo, bg.userKey, bg.roleCode, bg.scopeUnitCode || 'ALL',
+        `${bg.durationMinutes} phút`, bg.firstApprover || 'Chờ duyệt', bg.secondApprover || 'Chờ duyệt',
+        bg.status, bg.postReviewStatus || 'Chưa hậu kiểm', bg.reason || ''
+      ]),
+      'nang-quyen-khan-cap-break-glass',
+      `Đang khẩn cấp: ${sum.activeEmergency || 0} · Chờ hậu kiểm: ${sum.postReviewPending || 0} · Tổng: ${sum.total || 0}`
+    ),
+    onExportPdf: () => exportTablePdf(
+      'HỒ SƠ NÂNG QUYỀN KHẨN CẤP BREAK-GLASS (ISO 27001 A.8.2)',
+      `Đang khẩn cấp: ${sum.activeEmergency || 0} | Chờ hậu kiểm: ${sum.postReviewPending || 0} | Tổng: ${sum.total || 0}`,
+      ['Mã phiên', 'Ticket', 'Nhân sự', 'Vai trò / Scope', 'Thời lượng', 'L1 / L2', 'Trạng thái', 'Hậu kiểm'],
+      (data.items || []).map((bg) => [
+        bg.sessionNo, bg.incidentTicketNo, bg.userKey, `${bg.roleCode} (${bg.scopeUnitCode || 'ALL'})`,
+        `${bg.durationMinutes}p`, `${bg.firstApprover || '—'} / ${bg.secondApprover || '—'}`, bg.status, bg.postReviewStatus || 'Chưa'
+      ]),
+      true,
+      'nang-quyen-khan-cap-break-glass'
+    )
+  }, [data, sum]);
 
   return (
     <div>
@@ -313,8 +342,12 @@ export function BreakGlassPage({ onNotify }) {
       </div>
 
       {showCreate && (
-        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setShowCreate(false)}
+          label="Mở Yêu cầu Nâng quyền Khẩn cấp Break-Glass"
+        >
+          <div className="modal-card">
             <h3 style={{ marginTop: 0 }}>Mở Yêu cầu Nâng quyền Khẩn cấp (Break-Glass)</h3>
             <form onSubmit={createSession} className="form-grid">
               <div className="form-field">
@@ -380,12 +413,16 @@ export function BreakGlassPage({ onNotify }) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
 
       {l2Target && (
-        <div className="modal-backdrop" onClick={() => setL2Target(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setL2Target(null)}
+          label="Đồng Phê duyệt Cấp 2 Break-Glass"
+        >
+          <div className="modal-card">
             <h3 style={{ marginTop: 0 }}>Đồng Phê duyệt Cấp 2 (Dual-Approval): {l2Target.sessionNo}</h3>
             <p style={{ fontSize: 12.5, color: '#475569', marginTop: 0 }}>
               <strong>L1 đã duyệt bởi:</strong> <span className="mono">{l2Target.firstApprover}</span> ·{' '}
@@ -417,12 +454,16 @@ export function BreakGlassPage({ onNotify }) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
 
       {postTarget && (
-        <div className="modal-backdrop" onClick={() => setPostTarget(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setPostTarget(null)}
+          label="Hậu kiểm Bắt buộc Break-Glass"
+        >
+          <div className="modal-card">
             <h3 style={{ marginTop: 0 }}>Hậu kiểm Bắt buộc Sau Break-Glass: {postTarget.sessionNo}</h3>
             <p style={{ fontSize: 12.5, color: '#475569', marginTop: 0 }}>
               Đối chiếu thao tác thực tế trong cửa sổ khẩn cấp của <span className="mono">{postTarget.userKey}</span> với Ticket <strong>{postTarget.incidentTicketNo}</strong>.
@@ -457,7 +498,7 @@ export function BreakGlassPage({ onNotify }) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
     </div>
   );

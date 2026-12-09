@@ -1,5 +1,6 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
@@ -9,8 +10,11 @@ using MiniRBAC.Models;
 using MiniRBAC.Services;
 using Serilog;
 using VinaCore.Core;
+using VinaCore.Core.Auth;
 using VinaCore.Core.Copilot;
 using VinaCore.Core.Data;
+using VinaCore.Core.Excel;
+using VinaCore.Core.Pdf;
 
 JwtSecurityTokenHandler.DefaultMapInboundClaims = false;
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
@@ -135,9 +139,7 @@ app.MapGet("/healthz", (VinaSeedCoordinator sc) => Results.Ok(new { status = "ok
 app.Use(async (ctx, next) =>
 {
     if (ctx.Request.Path.StartsWithSegments("/api") &&
-        !ctx.Request.Path.StartsWithSegments("/api/auth/config") &&
-        !ctx.Request.Path.StartsWithSegments("/api/auth/login") &&
-        !ctx.Request.Path.StartsWithSegments("/api/auth/logout"))
+        !ctx.Request.Path.StartsWithSegments("/api/auth"))
     {
         await ctx.RequestServices.GetRequiredService<VinaSeedCoordinator>().WaitForCurrentSeedAsync(ctx.RequestAborted);
     }
@@ -177,115 +179,14 @@ app.Use(async (ctx, next) =>
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-// ===== Auth & Session =====
+// ===== Auth & Session (MiniSSO OIDC + Legacy Password API for tests/automation) =====
 app.MapGet("/api/auth/config", () => Results.Ok(new { app = "minirbac", ssoAuthority })).AllowAnonymous();
 
-app.MapPost("/api/auth/login", async (LoginDto dto, HttpContext ctx, IHttpClientFactory hf) =>
+app.MapVinaSsoAuthEndpoints(o =>
 {
-    var email = (dto.Email ?? "").Trim();
-    var password = dto.Password ?? "";
-    if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
-        return Results.BadRequest(new { error = "Vui lòng nhập đầy đủ email và mật khẩu." });
-
-    var tokenUrl = $"{ssoAuthority.TrimEnd('/')}/oauth/token";
-    var http = hf.CreateClient();
-    http.Timeout = TimeSpan.FromSeconds(35);
-
-    HttpResponseMessage? resp = null;
-    string body = "";
-    for (int attempt = 0; attempt < 2; attempt++)
-    {
-        try
-        {
-            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "password",
-                ["client_id"] = "fleet-service",
-                ["client_secret"] = ssoClientSecret,
-                ["username"] = email,
-                ["password"] = password,
-                ["scope"] = "openid profile email roles"
-            });
-            resp = await http.PostAsync(tokenUrl, form, ctx.RequestAborted);
-            body = await resp.Content.ReadAsStringAsync(ctx.RequestAborted);
-            if ((int)resp.StatusCode is 502 or 503 or 504 && attempt == 0)
-            {
-                resp.Dispose();
-                await Task.Delay(2000, ctx.RequestAborted);
-                continue;
-            }
-            break;
-        }
-        catch (Exception) when (attempt == 0 && !ctx.RequestAborted.IsCancellationRequested)
-        {
-            await Task.Delay(2000, ctx.RequestAborted);
-        }
-        catch (Exception ex)
-        {
-            return Results.Json(new { error = $"Không kết nối được máy chủ xác thực SSO: {ex.Message}" }, statusCode: 502);
-        }
-    }
-
-    if (resp is null)
-        return Results.Json(new { error = "Không kết nối được máy chủ xác thực SSO. Vui lòng thử lại." }, statusCode: 502);
-
-    using (resp)
-    {
-        if (!resp.IsSuccessStatusCode)
-        {
-            if ((int)resp.StatusCode is 400 or 401 or 403)
-                return Results.Json(new { error = "Email hoặc mật khẩu không đúng." }, statusCode: 401);
-            return Results.Json(new { error = $"Máy chủ SSO trả về lỗi ({(int)resp.StatusCode}). Vui lòng thử lại." }, statusCode: 502);
-        }
-
-        string? accessToken = null;
-        int expiresIn = 28800;
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(body);
-            if (doc.RootElement.TryGetProperty("access_token", out var at)) accessToken = at.GetString();
-            if (doc.RootElement.TryGetProperty("expires_in", out var ex) && ex.TryGetInt32(out var secs) && secs > 0) expiresIn = secs;
-        }
-        catch { }
-
-        if (string.IsNullOrWhiteSpace(accessToken))
-            return Results.Json(new { error = "Phản hồi từ máy chủ SSO không hợp lệ." }, statusCode: 502);
-
-        ctx.Response.Cookies.Append("vc_access_token", accessToken, new CookieOptions
-        {
-            HttpOnly = true,
-            SameSite = SameSiteMode.Lax,
-            Secure = ctx.Request.IsHttps,
-            Path = "/",
-            MaxAge = TimeSpan.FromSeconds(expiresIn)
-        });
-
-        return Results.Ok(new { access_token = accessToken, token_type = "Bearer", email });
-    }
-}).AllowAnonymous();
-
-app.MapPost("/api/auth/logout", (HttpContext ctx) =>
-{
-    ctx.Response.Cookies.Delete("vc_access_token", new CookieOptions
-    {
-        HttpOnly = true,
-        SameSite = SameSiteMode.Lax,
-        Secure = ctx.Request.IsHttps,
-        Path = "/"
-    });
-    return Results.Ok(new { ok = true });
-}).AllowAnonymous();
-
-app.MapGet("/api/auth/session", (ClaimsPrincipal u) =>
-{
-    var authenticated = u.Identity?.IsAuthenticated == true;
-    if (!authenticated)
-        return Results.Ok(new { authenticated = false, name = (string?)null, email = (string?)null, roles = Array.Empty<string>() });
-    var name = u.Identity?.Name ?? u.FindFirst("name")?.Value ?? u.FindFirst("sub")?.Value;
-    var email = u.FindFirst("email")?.Value;
-    var roles = u.FindAll("role").Select(c => c.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    return Results.Ok(new { authenticated = true, name, email, roles });
-}).AllowAnonymous();
+    o.Authority = ssoAuthority;
+    o.LegacyPasswordClientSecret = ssoClientSecret;
+});
 
 app.MapGet("/api/whoami", (ClaimsPrincipal u) => Results.Ok(new
 {
@@ -376,6 +277,43 @@ app.MapGet("/api/v1/export/rbac-matrix.pdf", async (IRbacExportService exp, Canc
 {
     var file = await exp.ExportRbacMatrixPdfAsync(ct);
     return Results.File(file.Content, "application/pdf", file.FileName);
+}).RequireAuthorization();
+
+app.MapPost("/api/v1/export/table.xlsx", (RbacTableExportRequest req) =>
+{
+    if (req.Columns is null || req.Columns.Count == 0)
+        return Results.BadRequest(new { error = "Cần danh sách Columns." });
+    var cols = req.Columns.Select(c => new VinaExcelColumn(c, VinaExcelFormat.Text)).ToList();
+    var rows = (req.Rows ?? []).Select(r => (IReadOnlyList<object?>)req.Columns.Select((_, idx) => idx < r.Count ? JsonCellToObject(r[idx]) : "").ToList()).ToList();
+    var bytes = VinaExcelWriter.GenerateSingleSheet(
+        string.IsNullOrWhiteSpace(req.SheetName) ? "DuLieu" : req.SheetName.Trim(),
+        cols,
+        rows,
+        req.Title,
+        req.Subtitle);
+    var fileName = SanitizeExportFileName(req.FileName, $"minirbac-bao-cao-{DateTime.Now:yyyyMMdd}", ".xlsx");
+    return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+}).RequireAuthorization();
+
+app.MapPost("/api/v1/export/table.pdf", (RbacTableExportRequest req) =>
+{
+    if (req.Columns is null || req.Columns.Count == 0)
+        return Results.BadRequest(new { error = "Cần danh sách Columns." });
+    var cols = req.Columns.Select(c => new VinaPdfColumn(c, 1.0, false)).ToList();
+    var rows = (req.Rows ?? []).Take(220).Select(r => (IReadOnlyList<string>)req.Columns.Select((_, idx) => idx < r.Count ? JsonCellToString(r[idx]) : "").ToList()).ToList();
+    var pdfReq = new VinaPdfDocumentRequest
+    {
+        Title = string.IsNullOrWhiteSpace(req.Title) ? "BÁO CÁO PHÂN QUYỀN MINIRBAC" : req.Title.Trim(),
+        Subtitle = string.IsNullOrWhiteSpace(req.Subtitle) ? $"Tổng số {rows.Count} dòng dữ liệu" : req.Subtitle.Trim(),
+        SystemName = "MiniRBAC Enterprise",
+        Landscape = req.Landscape ?? (cols.Count > 5),
+        MetaLines = [$"Tổng dòng: {rows.Count}", $"Ngày xuất: {DateTime.Now:dd/MM/yyyy HH:mm}"],
+        Columns = cols,
+        Rows = rows
+    };
+    var bytes = VinaPdfWriter.Generate(pdfReq);
+    var fileName = SanitizeExportFileName(req.FileName, $"minirbac-bao-cao-{DateTime.Now:yyyyMMdd}", ".pdf");
+    return Results.File(bytes, "application/pdf", fileName);
 }).RequireAuthorization();
 
 // ===== Master Data v1 APIs (Search + Pagination 15/25/50 + Full CRUD) =====
@@ -661,8 +599,36 @@ app.MapFallbackToFile("index.html");
 
 app.Run();
 
-record LoginDto(string? Email, string? Password);
 record RegisterOrgDto(string Name);
 record ImportUserRoleDto(string? UserCode, string? FlagSysAdmin, string? FlagSysViewer);
+record RbacTableExportRequest(string? Title, string? Subtitle, string? SheetName, List<string>? Columns, List<List<JsonElement>>? Rows, bool? Landscape = null, string? FileName = null);
 
-public partial class Program { }
+public partial class Program
+{
+    private static object? JsonCellToObject(JsonElement el) => el.ValueKind switch
+    {
+        JsonValueKind.Null or JsonValueKind.Undefined => "",
+        JsonValueKind.String => el.GetString() ?? "",
+        JsonValueKind.True => "Có",
+        JsonValueKind.False => "Không",
+        JsonValueKind.Number => el.TryGetDecimal(out var d) ? d : el.ToString(),
+        _ => el.ToString()
+    };
+
+    private static string JsonCellToString(JsonElement el) => el.ValueKind switch
+    {
+        JsonValueKind.Null or JsonValueKind.Undefined => "—",
+        JsonValueKind.String => string.IsNullOrWhiteSpace(el.GetString()) ? "—" : el.GetString()!,
+        JsonValueKind.True => "Có",
+        JsonValueKind.False => "Không",
+        _ => el.ToString()
+    };
+
+    private static string SanitizeExportFileName(string? raw, string fallbackBase, string ext)
+    {
+        var baseName = string.IsNullOrWhiteSpace(raw) ? fallbackBase : Path.GetFileNameWithoutExtension(raw.Trim());
+        var clean = new string(baseName.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '-').ToArray()).Trim('-');
+        if (string.IsNullOrWhiteSpace(clean)) clean = fallbackBase;
+        return $"{clean}{ext}";
+    }
+}

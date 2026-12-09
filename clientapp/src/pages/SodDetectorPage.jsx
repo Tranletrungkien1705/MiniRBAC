@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { apiFetch } from '../api';
-import { downloadBinary } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
+import { useVinaPageExport } from '../vinacore-ui';
 
 export function SodDetectorPage({ onNotify }) {
   const [scan, setScan] = useState(null);
@@ -43,6 +43,32 @@ export function SodDetectorPage({ onNotify }) {
     if (term && !v.userKey.toLowerCase().includes(term) && !v.ruleCode.toLowerCase().includes(term) && !v.leftCode.toLowerCase().includes(term) && !v.rightCode.toLowerCase().includes(term)) return false;
     return true;
   });
+
+  useVinaPageExport({
+    title: 'Phát hiện Xung đột Quyền (SoD)',
+    onExportExcel: () => exportTableXlsx(
+      'Danh sách Xung đột Phân tách Nhiệm vụ (SoD Violations)',
+      'XungDotSoD',
+      ['Họ tên', 'UserKey', 'Mã quy tắc', 'Tên quy tắc SoD', 'Cặp quyền xung đột', 'Mức độ', 'Chế độ', 'Vai trò đang giữ', 'Biện pháp khắc phục'],
+      items.map((v) => [
+        v.fullName, v.userKey, v.ruleCode, v.ruleName, `${v.leftCode} vs ${v.rightCode}`,
+        v.severity, v.enforcementMode, (v.userRoles || []).join(', '), v.mitigationNote || 'Tách vai trò độc lập'
+      ]),
+      'phat-hien-xung-dot-sod',
+      scan ? `Tổng xung đột: ${scan.totalViolations} · CRITICAL: ${scan.criticalCount} · Nhân sự ảnh hưởng: ${scan.affectedUsers}` : ''
+    ),
+    onExportPdf: () => exportTablePdf(
+      'BÁO CÁO PHÁT HIỆN XUNG ĐỘT PHÂN TÁCH NHIỆM VỤ (SoD)',
+      scan ? `Tổng ${scan.totalViolations} xung đột (CRITICAL: ${scan.criticalCount}) trên ${scan.affectedUsers} nhân sự` : 'Segregation of Duties Detector',
+      ['Nhân sự', 'Quy tắc SoD', 'Cặp quyền xung đột', 'Mức độ', 'Chế độ', 'Vai trò giữ'],
+      items.map((v) => [
+        `${v.fullName} (${v.userKey})`, `${v.ruleCode}: ${v.ruleName}`, `${v.leftCode} / ${v.rightCode}`,
+        v.severity, v.enforcementMode, (v.userRoles || []).join(', ')
+      ]),
+      true,
+      'phat-hien-xung-dot-sod'
+    )
+  }, [scan, items]);
 
   return (
     <div>
@@ -93,10 +119,6 @@ export function SodDetectorPage({ onNotify }) {
               <option value="HIGH">HIGH</option>
               <option value="MEDIUM">MEDIUM</option>
             </select>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel (.xlsx)</button>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF</button>
           </div>
         </div>
 

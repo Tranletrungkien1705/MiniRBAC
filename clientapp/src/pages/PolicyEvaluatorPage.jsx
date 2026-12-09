@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch, downloadBinary } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
+import { useVinaPageExport } from '../vinacore-ui';
 
 const PRESET_SCENARIOS = [
   {
@@ -80,6 +81,56 @@ export function PolicyEvaluatorPage({ onNotify }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  useVinaPageExport({
+    title: 'Mô phỏng Chính sách ABAC & What-If',
+    onExportExcel: () => {
+      if (result) {
+        return exportTableXlsx(
+          `Kết quả Mô phỏng PDP: ${result.decision} (${result.reasonCode})`,
+          'MoPhongPDP',
+          ['Tầng đánh giá', 'Kết quả', 'Chi tiết'],
+          (result.steps || []).map((st) => [st.layer, st.passed ? 'PASS' : 'FAIL', st.detail || '']),
+          'mo-phong-chinh-sach-abac-pdp',
+          `Chủ thể: ${result.userKey} · Quyền: ${result.permission} · Scope: ${form.resourceScope || 'ALL'}`
+        );
+      }
+      return exportTableXlsx(
+        'Kịch bản Mô phỏng Chính sách ABAC & What-If (Presets)',
+        'KichBanABAC',
+        ['Kịch bản', 'Chủ thể', 'Quyền', 'Scope', 'Giá trị (VNĐ)', 'Giờ VN', 'MFA'],
+        PRESET_SCENARIOS.map((sc) => [
+          sc.label, sc.patch.userKey, sc.patch.permissionCode, sc.patch.resourceScope,
+          Number(sc.patch.amountVnd || 0).toLocaleString('vi-VN'), `${sc.patch.hourVn}h`, sc.patch.mfaVerified ? 'Có' : 'Không'
+        ]),
+        'mo-phong-chinh-sach-abac-pdp',
+        `Ngữ cảnh đang nhập: ${form.userKey} · ${form.permissionCode}`
+      );
+    },
+    onExportPdf: () => {
+      if (result) {
+        return exportTablePdf(
+          `KẾT QUẢ MÔ PHỎNG PDP: ${result.decision} (${result.reasonCode})`,
+          `Chủ thể: ${result.userKey} · Quyền: ${result.permission} · Vai trò hiệu lực: ${(result.effectiveRoles || []).join(', ') || 'Không có'}`,
+          ['Tầng đánh giá', 'Kết quả', 'Chi tiết'],
+          (result.steps || []).map((st) => [st.layer, st.passed ? 'PASS' : 'FAIL', st.detail || '']),
+          false,
+          'mo-phong-chinh-sach-abac-pdp'
+        );
+      }
+      return exportTablePdf(
+        'KỊCH BẢN MÔ PHỎNG CHÍNH SÁCH ABAC & WHAT-IF',
+        `Ngữ cảnh hiện tại: ${form.userKey} · Quyền: ${form.permissionCode}`,
+        ['Kịch bản', 'Chủ thể', 'Quyền', 'Scope', 'Số tiền (VNĐ)', 'MFA'],
+        PRESET_SCENARIOS.map((sc) => [
+          sc.label, sc.patch.userKey, sc.patch.permissionCode, sc.patch.resourceScope,
+          Number(sc.patch.amountVnd || 0).toLocaleString('vi-VN'), sc.patch.mfaVerified ? 'Có' : 'Không'
+        ]),
+        true,
+        'mo-phong-chinh-sach-abac-pdp'
+      );
+    }
+  }, [result, form]);
+
   useEffect(() => {
     Promise.all([
       apiFetch('/api/v1/users-directory?page=1&pageSize=50'),
@@ -127,10 +178,6 @@ export function PolicyEvaluatorPage({ onNotify }) {
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="card-header" style={{ marginBottom: 8 }}>
           <h2 className="card-title">Kịch bản Mô phỏng Nhanh ("What-If" Presets)</h2>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel (.xlsx)</button>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF</button>
-          </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {PRESET_SCENARIOS.map((sc) => (

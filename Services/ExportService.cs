@@ -26,7 +26,7 @@ internal sealed class UnicodeFontResolver : IFontResolver
         lock (LockObj)
         {
             if (_registered) return;
-            GlobalFontSettings.FontResolver = Instance;
+            try { GlobalFontSettings.FontResolver = Instance; } catch (InvalidOperationException) { }
             _registered = true;
         }
     }

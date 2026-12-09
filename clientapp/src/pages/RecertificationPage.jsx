@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch, downloadBinary } from '../api';
+import { apiFetch, downloadBinary, exportTablePdf, exportTableXlsx } from '../api';
+import { ModalBackdrop } from '../components/BackdropOverlay';
+import { useVinaPageExport } from '../vinacore-ui';
 
 export function RecertificationPage({ onNotify }) {
   const [campaigns, setCampaigns] = useState([]);
@@ -37,6 +39,60 @@ export function RecertificationPage({ onNotify }) {
 
   useEffect(() => { loadList(); }, []);
   useEffect(() => { if (selectedId) loadDetail(selectedId); }, [selectedId]);
+
+  useVinaPageExport({
+    title: detail?.campaign?.code ? `Rà soát Quyền (${detail.campaign.code})` : 'Rà soát Phân quyền Định kỳ',
+    onExportExcel: () => {
+      if (detail?.items?.length) {
+        return exportTableXlsx(
+          `Chi tiết Rà soát Quyền — ${detail.campaign.name}`,
+          'RaSoatDinhKy',
+          ['Nhân sự', 'Vai trò', 'Mức rủi ro', 'Cảnh báo SoD', 'Quyết định', 'Người duyệt / Chuyển cấp', 'Ghi chú'],
+          detail.items.map((it) => [
+            it.userKey, it.roleCode, it.riskLevel, it.hasSodConflict ? 'Có SoD' : 'Sạch',
+            it.decision, it.escalateToUserKey || it.decidedBy || 'Chờ thẩm định', it.reviewerComment || ''
+          ]),
+          `ra-soat-dinh-ky-${detail.campaign.code}`,
+          `Trạng thái: ${detail.campaign.status} · Tiến độ: ${detail.completionPct}%`
+        );
+      }
+      return exportTableXlsx(
+        'Danh sách Chiến dịch Rà soát Phân quyền Định kỳ',
+        'ChienDichRaSoat',
+        ['Mã chiến dịch', 'Tên chiến dịch', 'Quý', 'Tiến độ (%)', 'CERTIFY', 'REVOKE', 'ESCALATE', 'Trạng thái'],
+        campaigns.map((c) => [
+          c.code, c.name, c.quarter, `${c.completionPct}% (${c.decidedItems}/${c.totalItems})`,
+          String(c.certifiedCount), String(c.revokedCount), String(c.escalatedCount || 0), c.status
+        ]),
+        'ra-soat-dinh-ky-theo-quy'
+      );
+    },
+    onExportPdf: () => {
+      if (detail?.items?.length) {
+        return exportTablePdf(
+          `CHI TIẾT RÀ SOÁT PHÂN QUYỀN ĐỊNH KỲ — ${detail.campaign.code}`,
+          `${detail.campaign.name} · Tiến độ: ${detail.completionPct}% · Trạng thái: ${detail.campaign.status}`,
+          ['Nhân sự', 'Vai trò', 'Rủi ro', 'SoD', 'Quyết định', 'Người duyệt / Chuyển cấp'],
+          detail.items.map((it) => [
+            it.userKey, it.roleCode, it.riskLevel, it.hasSodConflict ? 'Có SoD' : 'Sạch',
+            it.decision, it.escalateToUserKey || it.decidedBy || 'Chờ thẩm định'
+          ]),
+          true,
+          `ra-soat-dinh-ky-${detail.campaign.code}`
+        );
+      }
+      return exportTablePdf(
+        'CHIẾN DỊCH RÀ SOÁT PHÂN QUYỀN ĐỊNH KỲ THEO QUÝ',
+        `Tổng ${campaigns.length} chiến dịch kiểm toán định kỳ`,
+        ['Mã chiến dịch', 'Tên chiến dịch', 'Quý', 'Tiến độ', 'CERTIFY', 'REVOKE', 'Trạng thái'],
+        campaigns.map((c) => [
+          c.code, c.name, c.quarter, `${c.completionPct}%`, String(c.certifiedCount), String(c.revokedCount), c.status
+        ]),
+        false,
+        'ra-soat-dinh-ky-theo-quy'
+      );
+    }
+  }, [campaigns, detail]);
 
   const createCampaign = async (e) => {
     e.preventDefault();
@@ -112,8 +168,6 @@ export function RecertificationPage({ onNotify }) {
         <div className="card-header">
           <h2 className="card-title">Chiến dịch Rà soát Phân quyền Định kỳ (Q1–Q4 Access Recertification)</h2>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel (.xlsx)</button>
-            <button type="button" className="btn btn-outline-teal btn-sm" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF Tổng</button>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowCreate(true)}>+ Tạo Chiến dịch Quý</button>
           </div>
         </div>
@@ -244,8 +298,12 @@ export function RecertificationPage({ onNotify }) {
       )}
 
       {showCreate && (
-        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setShowCreate(false)}
+          label="Khởi tạo Chiến dịch Rà soát Quyền Theo Quý"
+        >
+          <div className="modal-card">
             <h3 style={{ marginTop: 0 }}>Khởi tạo Chiến dịch Rà soát Quyền Theo Quý</h3>
             <form onSubmit={createCampaign} className="form-grid">
               <div className="form-field">
@@ -274,7 +332,7 @@ export function RecertificationPage({ onNotify }) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
     </div>
   );

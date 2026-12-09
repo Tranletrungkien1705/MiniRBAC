@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { apiFetch } from './api';
+import { apiFetch, setUnauthorizedHandler } from './api';
 import { Layout } from './components/Layout';
-import { submitVinaConsent, VinaConsentCheckbox, VinaCopilotDrawer } from './vinacore-ui';
+import { VinaCopilotDrawer, VinaPageExportProvider } from './vinacore-ui';
 import { AccessRequestsPage } from './pages/AccessRequestsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BiReportsPage } from './pages/BiReportsPage';
@@ -34,148 +34,52 @@ const ROUTE_TITLES = {
   '/masters/orgs': 'Master Tổ chức & Thuê bao'
 };
 
-function LoginScreen({ onLoggedIn, onOpenPrivacy }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [consentTier1, setConsentTier1] = useState(true);
-  const [consentTier2, setConsentTier2] = useState(true);
-  const [consentAttempted, setConsentAttempted] = useState(false);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setConsentAttempted(true);
-    if (!consentTier1) {
-      setError('Vui lòng tích đồng ý Mức 1 theo NĐ 13/2023/NĐ-CP trước khi tiếp tục.');
-      return;
-    }
-    setError('');
-    setBusy(true);
-    try {
-      await apiFetch('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password })
-      });
-      submitVinaConsent('', {
-        email: email.trim(),
-        fullName: email.trim().split('@')[0] || 'MiniRBAC User',
-        systemCode: 'MiniRBAC',
-        consentProfileAndLogin: consentTier1,
-        consentPreferencesAndAiHistory: consentTier2
-      }).catch(() => {});
-      await onLoggedIn();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+function SsoLoginGate({ ssoAuthority, ssoError }) {
+  const ssoBase = (ssoAuthority || 'https://minisso.onrender.com').replace(/\/$/, '');
+  const returnTo = typeof window !== 'undefined'
+    ? `${window.location.pathname}${window.location.search}`
+    : '/';
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', padding: 16 }}>
-      <div className="card" style={{ maxWidth: 460, width: '100%', padding: 26 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+      <div className="card" style={{ maxWidth: 460, width: '100%', padding: 28, textAlign: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, marginBottom: 14 }}>
           <div className="brand-badge">RB</div>
-          <div>
-            <div style={{ fontSize: 18, fontWeight: 800 }}>MiniRBAC</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>Đăng nhập Hệ thống Quản trị Phân quyền Tập trung</div>
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ fontSize: 19, fontWeight: 800 }}>MiniRBAC</div>
+            <div style={{ fontSize: 12, color: '#64748b' }}>Quản trị Phân quyền Zero-Trust · SoD · Break-Glass</div>
           </div>
         </div>
-        {error && <div className="badge badge-red" style={{ display: 'block', padding: 8, marginBottom: 12 }}>{error}</div>}
-        <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="form-field">
-            <label>Email tài khoản SSO</label>
-            <input type="email" className="input" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@minisso.dev" />
+        <p style={{ fontSize: 13.5, color: '#475569', lineHeight: 1.5, margin: '8px 0 18px' }}>
+          Hệ thống sử dụng <strong>MiniSSO Tập trung</strong> chuẩn OAuth2 / OIDC PKCE để đăng nhập một lần cho toàn bộ hệ sinh thái VinaCore.
+        </p>
+        {ssoError && (
+          <div className="badge badge-red" style={{ display: 'block', padding: '8px 12px', marginBottom: 14, whiteSpace: 'normal', textAlign: 'left' }}>
+            {ssoError}
           </div>
-          <div className="form-field">
-            <label>Mật khẩu</label>
-            <input type="password" className="input" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
-          </div>
-          <VinaConsentCheckbox
-            consentProfileAndLogin={consentTier1}
-            consentPreferencesAndAiHistory={consentTier2}
-            onChangeTier1={setConsentTier1}
-            onChangeTier2={setConsentTier2}
-            showError={consentAttempted}
-            disabled={busy}
-          />
-          <button type="submit" className="btn btn-primary" disabled={busy || !consentTier1} style={{ justifyContent: 'center', padding: 10 }}>
-            {busy ? 'Đang xác thực SSO...' : 'Đăng nhập'}
-          </button>
-          <button type="button" className="btn btn-sm" onClick={onOpenPrivacy} style={{ justifyContent: 'center' }}>
-            Xác nhận / Xem Đồng thuận NĐ 13/2023
-          </button>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function PrivacyConsentModal({ session, onClose, onNotify }) {
-  const [fullName, setFullName] = useState(session?.name || '');
-  const [email, setEmail] = useState(session?.email || '');
-  const [tier1, setTier1] = useState(false);
-  const [tier2, setTier2] = useState(false);
-  const [attempted, setAttempted] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    setAttempted(true);
-    if (!tier1) return;
-    setBusy(true);
-    try {
-      await submitVinaConsent('', {
-        email: email.trim(),
-        fullName: fullName.trim(),
-        role: session?.roles?.[0] || 'SecurityOfficer',
-        systemCode: 'MiniRBAC',
-        consentProfileAndLogin: tier1,
-        consentPreferencesAndAiHistory: tier2
-      });
-      onNotify?.('Đã lưu xác nhận đồng thuận dữ liệu cá nhân (NĐ 13/2023).');
-      onClose();
-    } catch (err) {
-      onNotify?.(err.message || 'Không thể lưu đồng thuận.', true);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="vc-modal-backdrop" onClick={onClose}>
-      <div className="vc-modal" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <h3 style={{ margin: 0, fontSize: 16 }}>Đồng thuận Dữ liệu Cá nhân (NĐ 13/2023/NĐ-CP)</h3>
-          <button type="button" className="btn btn-sm" onClick={onClose}>Đóng</button>
+        )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <a
+            href={`/api/auth/sso/login?returnTo=${encodeURIComponent(returnTo)}`}
+            className="btn btn-primary"
+            style={{ justifyContent: 'center', padding: '11px 16px', fontSize: 14, textDecoration: 'none' }}
+          >
+            Đăng nhập tập trung qua MiniSSO
+          </a>
+          <a
+            href={`${ssoBase}/register`}
+            className="btn"
+            style={{ justifyContent: 'center', padding: '9px 14px', textDecoration: 'none' }}
+          >
+            Đăng ký tài khoản mới (Lần đầu)
+          </a>
+          <a
+            href="https://vinacore-portal.onrender.com"
+            style={{ fontSize: 12.5, color: '#64748b', textDecoration: 'none', marginTop: 6 }}
+          >
+            ← Quay lại Cổng 39 Ứng dụng VinaCore
+          </a>
         </div>
-        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="form-grid">
-            <div className="form-field">
-              <label>Họ và tên *</label>
-              <input className="input" required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Vũ Hồng Hạnh" />
-            </div>
-            <div className="form-field">
-              <label>Email *</label>
-              <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="security@minirbac.vn" />
-            </div>
-          </div>
-          <VinaConsentCheckbox
-            consentProfileAndLogin={tier1}
-            consentPreferencesAndAiHistory={tier2}
-            onChangeTier1={setTier1}
-            onChangeTier2={setTier2}
-            showError={attempted}
-            disabled={busy}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button type="button" className="btn btn-sm" onClick={onClose}>Đóng</button>
-            <button type="submit" className="btn btn-primary" disabled={busy || !tier1}>
-              {busy ? 'Đang lưu...' : 'Xác nhận Đồng thuận'}
-            </button>
-          </div>
-        </form>
       </div>
     </div>
   );
@@ -184,9 +88,10 @@ function PrivacyConsentModal({ session, onClose, onNotify }) {
 function AppInner() {
   const location = useLocation();
   const [session, setSession] = useState(null);
+  const [ssoAuthority, setSsoAuthority] = useState('https://minisso.onrender.com');
+  const [ssoError, setSsoError] = useState('');
   const [orgs, setOrgs] = useState([]);
   const [currentOrgId, setCurrentOrgId] = useState('');
-  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [toast, setToast] = useState(null);
 
   const notify = useCallback((msg, isError = false) => {
@@ -206,6 +111,7 @@ function AppInner() {
     try {
       const s = await apiFetch('/api/auth/session');
       setSession(s);
+      if (s?.ssoAuthority) setSsoAuthority(s.ssoAuthority);
       if (s.authenticated) await loadOrgs();
     } catch {
       setSession({ authenticated: false });
@@ -213,6 +119,20 @@ function AppInner() {
   }, [loadOrgs]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const err = params.get('sso_error');
+    if (err) {
+      setSsoError(`Đăng nhập MiniSSO không thành công (${err}). Vui lòng thử lại.`);
+      params.delete('sso_error');
+      const next = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
+    }
+    setUnauthorizedHandler(() => {
+      setSession({ authenticated: false });
+    });
+    apiFetch('/api/auth/config')
+      .then((cfg) => { if (cfg?.ssoAuthority) setSsoAuthority(cfg.ssoAuthority); })
+      .catch(() => {});
     checkSession();
   }, [checkSession]);
 
@@ -228,7 +148,13 @@ function AppInner() {
   };
 
   const logout = async () => {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
+    try {
+      const res = await apiFetch('/api/auth/logout', { method: 'POST' });
+      if (res?.ssoLogoutUrl) {
+        window.location.href = res.ssoLogoutUrl;
+        return;
+      }
+    } catch {}
     setSession({ authenticated: false });
   };
 
@@ -241,17 +167,17 @@ function AppInner() {
   return (
     <>
       {!session.authenticated ? (
-        <LoginScreen onLoggedIn={checkSession} onOpenPrivacy={() => setPrivacyOpen(true)} />
+        <SsoLoginGate ssoAuthority={ssoAuthority} ssoError={ssoError} />
       ) : (
         <Layout
           session={session}
           orgs={orgs}
           currentOrgId={currentOrgId}
           onSwitchOrg={switchOrg}
-          onOpenPrivacy={() => setPrivacyOpen(true)}
           onLogout={logout}
           onNotify={notify}
           pageTitle={pageTitle}
+          ssoAuthority={ssoAuthority}
         >
           <Routes>
             <Route path="/" element={<DashboardPage onNotify={notify} />} />
@@ -276,17 +202,10 @@ function AppInner() {
         </Layout>
       )}
 
-      {privacyOpen && (
-        <PrivacyConsentModal
-          session={session}
-          onClose={() => setPrivacyOpen(false)}
-          onNotify={notify}
-        />
-      )}
-
       <VinaCopilotDrawer
         key={session?.authenticated ? 'auth' : 'guest'}
         botName="RbacGuardCopilot"
+        ssoLoginUrl="/api/auth/sso/login"
         roleLabel={session?.roles?.length ? session.roles.join(', ') : 'Security Officer · Kiểm toán · Admin'}
         suggestedPrompts={[
           'Tra cứu quyền hiệu lực của binh.tran@vinacore.vn',
@@ -308,8 +227,10 @@ function AppInner() {
 
 export function App() {
   return (
-    <BrowserRouter>
-      <AppInner />
-    </BrowserRouter>
+    <VinaPageExportProvider>
+      <BrowserRouter>
+        <AppInner />
+      </BrowserRouter>
+    </VinaPageExportProvider>
   );
 }

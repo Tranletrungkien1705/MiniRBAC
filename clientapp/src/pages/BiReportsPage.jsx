@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch, downloadBinary } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
+import { useVinaPageExport } from '../vinacore-ui';
 import { GaugeRing, HorizontalRoleBarChart } from '../components/Charts';
 
 function heatStyle(count, kind) {
@@ -27,6 +28,40 @@ export function BiReportsPage({ onNotify }) {
 
   useEffect(() => { load(); }, []);
 
+  useVinaPageExport({
+    title: 'Zero-Trust & SoD Risk Heatmap BI',
+    onExportExcel: () => {
+      const heatmap = bi?.sodRiskHeatmap || [];
+      const zt = bi?.zeroTrustScorecard || {};
+      return exportTableXlsx(
+        'Zero-Trust Compliance & SoD Risk Heatmap BI theo Đơn vị',
+        'SodHeatmapBI',
+        ['Mã đơn vị', 'Tên Đơn vị / Kho', 'Cấp', 'Nhân sự', 'CRITICAL', 'HIGH', 'MEDIUM', 'Điểm Rủi ro SoD'],
+        heatmap.map((u) => [
+          u.unitCode, u.unitName, u.unitType, String(u.usersCount),
+          String(u.criticalCount), String(u.highCount), String(u.mediumCount), String(u.riskScore)
+        ]),
+        'bao-cao-zero-trust-sod-heatmap',
+        bi ? `Zero-Trust Score: ${zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct}% · Xung đột SoD: ${bi.activeSodViolationsCount} · Recertification: ${bi.recertificationCompletionPct}%` : ''
+      );
+    },
+    onExportPdf: () => {
+      const heatmap = bi?.sodRiskHeatmap || [];
+      const zt = bi?.zeroTrustScorecard || {};
+      return exportTablePdf(
+        'BÁO CÁO ZERO-TRUST & SoD RISK HEATMAP BI (PDPL 2026 / ISO 27001)',
+        bi ? `Zero-Trust Score: ${zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct}% | Least-Privilege: ${bi.leastPrivilegeCoveragePct}% | SoD mở: ${bi.activeSodViolationsCount}` : 'Zero-Trust BI Report',
+        ['Mã đơn vị', 'Tên Đơn vị / Kho', 'Cấp', 'Nhân sự', 'CRITICAL', 'HIGH', 'MEDIUM', 'Điểm Rủi ro'],
+        heatmap.map((u) => [
+          u.unitCode, u.unitName, u.unitType, String(u.usersCount),
+          String(u.criticalCount), String(u.highCount), String(u.mediumCount), String(u.riskScore)
+        ]),
+        true,
+        'bao-cao-zero-trust-sod-heatmap'
+      );
+    }
+  }, [bi]);
+
   if (loading && !bi) return <div className="card">Đang tổng hợp báo cáo Zero-Trust &amp; SoD Heatmap BI...</div>;
   if (!bi) return null;
 
@@ -41,10 +76,6 @@ export function BiReportsPage({ onNotify }) {
           <div style={{ fontSize: 12, color: '#475569' }}>
             Đo lường Zero-Trust Posture, Heatmap SoD theo Đơn vị, Break-Glass Khẩn cấp, PII Exposure &amp; Rà soát định kỳ
           </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-outline-teal" onClick={() => downloadBinary('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}>Xuất Excel (.xlsx)</button>
-          <button type="button" className="btn btn-primary" onClick={() => downloadBinary('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}>In / Tải PDF</button>
         </div>
       </div>
 

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
+import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
+import { useVinaPageExport } from '../vinacore-ui';
 
 const STATUS_BADGE = {
   Requested: 'badge-blue',
@@ -47,6 +49,36 @@ export function AccessRequestsPage({ onNotify }) {
   useEffect(() => {
     load();
   }, [q, statusFilter, page, pageSize]);
+
+  useVinaPageExport({
+    title: 'Yêu cầu Truy cập & Cấp quyền JIT',
+    onExportExcel: () => exportTableXlsx(
+      'Danh sách Yêu cầu Truy cập & Cấp quyền Tạm thời (JIT)',
+      'YeuCauJIT',
+      ['Mã phiếu', 'Người nhận quyền', 'Vai trò', 'Phạm vi', 'Thời hạn JIT', 'Cảnh báo SoD', 'Trạng thái', 'Hết hạn UTC', 'Lý do'],
+      (data.items || []).map((rq) => [
+        rq.requestNo, rq.targetUserKey, rq.roleCode, rq.scopeUnitCode || 'ALL',
+        rq.durationHours ? `${rq.durationHours} giờ` : 'Vĩnh viễn',
+        rq.sodConflictSummary ? `${rq.sodSeverity}: ${rq.sodConflictSummary}` : 'Sạch SoD',
+        rq.status, rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—', rq.businessReason || ''
+      ]),
+      'yeu-cau-truy-cap-jit',
+      `Tổng ${data.total || 0} phiếu yêu cầu`
+    ),
+    onExportPdf: () => exportTablePdf(
+      'DANH SÁCH YÊU CẦU TRUY CẬP & CẤP QUYỀN TẠM THỜI (JIT)',
+      `Trang ${data.page}/${data.totalPages} · Tổng ${data.total} phiếu`,
+      ['Mã phiếu', 'Người nhận quyền', 'Vai trò / Scope', 'Thời hạn', 'Cảnh báo SoD', 'Trạng thái', 'Lý do'],
+      (data.items || []).map((rq) => [
+        rq.requestNo, rq.targetUserKey, `${rq.roleCode} (${rq.scopeUnitCode || 'ALL'})`,
+        rq.durationHours ? `${rq.durationHours}h` : 'Vĩnh viễn',
+        rq.sodConflictSummary ? `${rq.sodSeverity}: ${rq.sodConflictSummary}` : 'Sạch SoD',
+        rq.status, rq.businessReason || ''
+      ]),
+      true,
+      'yeu-cau-truy-cap-jit'
+    )
+  }, [data]);
 
   useEffect(() => {
     Promise.all([
@@ -215,7 +247,11 @@ export function AccessRequestsPage({ onNotify }) {
       </div>
 
       {showCreate && (
-        <div className="modal-backdrop">
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setShowCreate(false)}
+          label="Tạo Phiếu Yêu cầu Truy cập JIT"
+        >
           <div className="modal-card">
             <h3 style={{ marginTop: 0 }}>Tạo Phiếu Yêu cầu Truy cập JIT</h3>
             <form onSubmit={submitNew} className="form-grid">
@@ -275,7 +311,7 @@ export function AccessRequestsPage({ onNotify }) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
     </div>
   );

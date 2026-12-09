@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { apiFetch } from '../api';
+import { apiFetch, exportTablePdf, exportTableXlsx, slugifyFileName } from '../api';
+import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
+import { useVinaPageExport } from '../vinacore-ui';
 
 const MASTER_CONFIGS = {
   roles: {
@@ -283,6 +285,15 @@ function formatCellValue(col, row) {
   return v !== null && v !== undefined && v !== '' ? String(v) : '—';
 }
 
+function formatExportValue(col, row) {
+  const v = row[col.key];
+  if (col.bool) return v ? 'Có' : 'Không';
+  if (col.arrayBadge) return Array.isArray(v) && v.length > 0 ? v.join(', ') : '—';
+  if (col.money) return v != null ? `${Number(v).toLocaleString('vi-VN')} ₫` : '—';
+  if (col.date) return v ? new Date(v).toLocaleString('vi-VN') : 'Vĩnh viễn';
+  return v !== null && v !== undefined && v !== '' ? String(v) : '—';
+}
+
 export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
   const cfg = MASTER_CONFIGS[type];
   const [data, setData] = useState({ items: [], total: 0, page: 1, pageSize: 15, totalPages: 1 });
@@ -311,6 +322,26 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
   useEffect(() => {
     load();
   }, [type, q, page, pageSize]);
+
+  useVinaPageExport({
+    title: cfg.title,
+    onExportExcel: () => exportTableXlsx(
+      cfg.title,
+      `Master_${type}`,
+      cfg.columns.map((c) => c.label),
+      (data.items || []).map((row) => cfg.columns.map((c) => formatExportValue(c, row))),
+      slugifyFileName(cfg.title),
+      `Trang ${data.page}/${data.totalPages} · Tổng ${data.total} bản ghi`
+    ),
+    onExportPdf: () => exportTablePdf(
+      cfg.title.toUpperCase(),
+      `Trang ${data.page}/${data.totalPages} · Tổng ${data.total} bản ghi`,
+      cfg.columns.map((c) => c.label),
+      (data.items || []).map((row) => cfg.columns.map((c) => formatExportValue(c, row))),
+      cfg.columns.length >= 6,
+      slugifyFileName(cfg.title)
+    )
+  }, [type, cfg, data]);
 
   const openCreate = () => {
     const init = {};
@@ -445,7 +476,11 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
       </div>
 
       {modalOpen && (
-        <div className="modal-backdrop">
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setModalOpen(false)}
+          label={editingRow ? 'Chỉnh sửa bản ghi' : 'Thêm mới bản ghi'}
+        >
           <div className="modal-card">
             <h3 style={{ marginTop: 0 }}>{editingRow ? 'Chỉnh sửa bản ghi' : 'Thêm mới bản ghi'}</h3>
             <form onSubmit={saveForm} className="form-grid">
@@ -496,7 +531,7 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
               </div>
             </form>
           </div>
-        </div>
+        </ModalBackdrop>
       )}
     </div>
   );

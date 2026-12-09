@@ -1,5 +1,4 @@
 import React from 'react';
-import { downloadBinary } from '../api';
 
 export function DataToolbar({
   searchValue,
@@ -13,18 +12,8 @@ export function DataToolbar({
   onPageSizeChange,
   onCreate,
   createLabel = '+ Thêm mới',
-  extraFilters = null,
-  onNotify
+  extraFilters = null
 }) {
-  const handleExport = async (url, filename) => {
-    try {
-      await downloadBinary(url, filename);
-      onNotify?.(`Đã tải xuống ${filename}`);
-    } catch (err) {
-      onNotify?.(err.message, true);
-    }
-  };
-
   return (
     <div>
       <div className="toolbar">
@@ -40,20 +29,6 @@ export function DataToolbar({
           {extraFilters}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-outline-teal btn-sm"
-            onClick={() => handleExport('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}
-          >
-            Xuất Excel (.xlsx)
-          </button>
-          <button
-            type="button"
-            className="btn btn-outline-teal btn-sm"
-            onClick={() => handleExport('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}
-          >
-            In / Tải PDF
-          </button>
           {onCreate && (
             <button type="button" className="btn btn-primary btn-sm" onClick={onCreate}>
               {createLabel}

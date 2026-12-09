@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { downloadBinary } from '../api';
+import { useVinaPageExportContext } from '../vinacore-ui';
+import { ModalBackdrop } from './BackdropOverlay';
 
 const NAV_GROUPS = [
   {
@@ -47,15 +48,18 @@ export function Layout({
   orgs,
   currentOrgId,
   onSwitchOrg,
-  onOpenPrivacy,
   onLogout,
   onNotify,
   pageTitle,
+  ssoAuthority = 'https://minisso.onrender.com',
   children
 }) {
   const [navQuery, setNavQuery] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const pageExport = useVinaPageExportContext();
 
   const filteredGroups = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
@@ -66,17 +70,29 @@ export function Layout({
     })).filter((g) => g.items.length > 0);
   }, [navQuery]);
 
-  const handleExport = async (url, filename) => {
+  const handleExport = async (kind) => {
+    const handler = kind === 'xlsx' ? pageExport?.onExportExcel : pageExport?.onExportPdf;
+    if (!handler) {
+      onNotify?.('Màn hình hiện tại chưa có dữ liệu để xuất.', true);
+      return;
+    }
     setExportBusy(true);
     try {
-      await downloadBinary(url, filename);
-      onNotify?.(`Đã xuất file ${filename}`);
+      await handler();
+      onNotify?.(
+        kind === 'xlsx'
+          ? `Đã xuất Excel: ${pageExport?.title || pageTitle}`
+          : `Đã xuất PDF: ${pageExport?.title || pageTitle}`
+      );
     } catch (err) {
       onNotify?.(err.message, true);
     } finally {
       setExportBusy(false);
     }
   };
+
+  const tenantTag = session?.tenant || 'vinacore-fleet';
+  const userLabel = session?.name || session?.email || 'Admin';
 
   return (
     <div className="app-shell">
@@ -88,7 +104,10 @@ export function Layout({
         />
       )}
 
-      <aside className={`sidebar${mobileNavOpen ? ' mobile-open' : ''}`} aria-label="Điều hướng chính">
+      <aside
+        className={`sidebar${mobileNavOpen ? ' mobile-open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`}
+        aria-label="Điều hướng chính"
+      >
         <div className="brand">
           <div className="brand-badge">RB</div>
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -144,6 +163,15 @@ export function Layout({
             >
               ☰
             </button>
+            <button
+              type="button"
+              className="sidebar-toggle-btn"
+              aria-label="Thu gọn / mở thanh bên"
+              title="Thu gọn / mở thanh bên"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+            >
+              ☰
+            </button>
             <h1 className="topbar-title">{pageTitle}</h1>
             {orgs?.length > 0 && (
               <select
@@ -165,25 +193,29 @@ export function Layout({
             <button
               type="button"
               className="btn btn-outline-teal"
-              disabled={exportBusy}
-              onClick={() => handleExport('/api/v1/export/rbac.xlsx', 'minirbac-phan-quyen.xlsx')}
+              disabled={exportBusy || !pageExport?.onExportExcel}
+              title={pageExport?.title ? `Xuất Excel màn hình: ${pageExport.title}` : 'Xuất Excel (.xlsx)'}
+              onClick={() => handleExport('xlsx')}
             >
               Xuất Excel (.xlsx)
             </button>
             <button
               type="button"
               className="btn btn-primary"
-              disabled={exportBusy}
-              onClick={() => handleExport('/api/v1/export/rbac-matrix.pdf', 'minirbac-audit-matrix.pdf')}
+              disabled={exportBusy || !pageExport?.onExportPdf}
+              title={pageExport?.title ? `Xuất PDF màn hình: ${pageExport.title}` : 'In / Tải PDF'}
+              onClick={() => handleExport('pdf')}
             >
               In / Tải PDF
             </button>
-            <button type="button" className="btn btn-sm" onClick={onOpenPrivacy}>
-              NĐ 13/2023
+            <button
+              type="button"
+              className="btn btn-sm"
+              title="Thông tin tài khoản MiniSSO"
+              onClick={() => setAccountOpen(true)}
+            >
+              [{tenantTag}] {userLabel}
             </button>
-            <span className="badge badge-slate">
-              {session?.email || session?.name || 'Admin'}
-            </span>
             <button type="button" className="btn btn-sm" onClick={onLogout}>
               Đăng xuất
             </button>
@@ -192,6 +224,38 @@ export function Layout({
 
         <main className="page-content">{children}</main>
       </div>
+
+      {accountOpen && (
+        <ModalBackdrop
+          className="modal-backdrop"
+          onClose={() => setAccountOpen(false)}
+          label="Tài khoản MiniSSO"
+        >
+          <div className="modal-card" style={{ maxWidth: 460 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ margin: 0, fontSize: 16 }}>Thông tin Phiên MiniSSO</h3>
+              <button type="button" className="btn btn-sm" onClick={() => setAccountOpen(false)}>✕</button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13 }}>
+              <div><strong>Người dùng:</strong> {session?.name || session?.email || '—'}</div>
+              <div><strong>Email:</strong> {session?.email || '—'}</div>
+              <div><strong>Tenant:</strong> <span className="badge badge-teal">{tenantTag}</span></div>
+              <div><strong>Vai trò:</strong> {(session?.roles || []).join(', ') || 'User'}</div>
+              <div style={{ marginTop: 8, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <a
+                  href={`${ssoAuthority.replace(/\/$/, '')}/privacy-consent`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: 'var(--teal)', fontWeight: 600, fontSize: 12.5, textDecoration: 'none' }}
+                >
+                  Quản lý Đồng thuận NĐ 13/2023 tại MiniSSO →
+                </a>
+                <button type="button" className="btn btn-sm" onClick={() => setAccountOpen(false)}>Đóng</button>
+              </div>
+            </div>
+          </div>
+        </ModalBackdrop>
+      )}
     </div>
   );
 }
