@@ -35,7 +35,7 @@ const ROUTE_TITLES = {
 };
 
 function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
-  const ssoBase = (ssoAuthority || 'https://minisso.onrender.com').replace(/\/$/, '');
+  const ssoBase = (ssoAuthority || '').replace(/\/$/, '');
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', padding: 16 }}>
       <div className="card" style={{ maxWidth: 460, width: '100%', padding: 28, textAlign: 'center' }}>
@@ -71,7 +71,7 @@ function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
             Đăng ký tài khoản mới (Lần đầu)
           </a>
           <a
-            href="https://vinacore-portal.onrender.com"
+            href={`${ssoBase}/portal`}
             style={{ fontSize: 12.5, color: '#64748b', textDecoration: 'none', marginTop: 6 }}
           >
             ← Quay lại Cổng 39 Ứng dụng VinaCore
@@ -85,7 +85,7 @@ function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
 function AppInner() {
   const location = useLocation();
   const [session, setSession] = useState({ checked: false, authenticated: false });
-  const [ssoAuthority, setSsoAuthority] = useState('https://minisso.onrender.com');
+  const [ssoAuthority, setSsoAuthority] = useState('');
   const [ssoError, setSsoError] = useState(() => {
     if (typeof window === 'undefined') return '';
     const err = new URLSearchParams(window.location.search).get('sso_error');

@@ -39,8 +39,10 @@ builder.Services.AddScoped<IRbacService, RbacService>();
 builder.Services.AddScoped<IRbacExportService, RbacExportService>();
 builder.Services.AddHostedService<JitExpirationWorker>();
 
-var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY") ?? "https://minisso.onrender.com";
-var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? "service-secret-demo";
+var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY");
+if (string.IsNullOrWhiteSpace(ssoAuthority))
+    throw new InvalidOperationException("Missing required environment variable SSO_AUTHORITY.");
+var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? string.Empty;
 builder.Services.AddHttpClient();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {

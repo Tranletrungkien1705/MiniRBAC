@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { useVinaPageExportContext } from '../vinacore-ui';
+import { useVinaPageExportContext, VinaLanguageSwitcher } from '../vinacore-ui';
 import { ModalBackdrop } from './BackdropOverlay';
 
 const NAV_GROUPS = [
@@ -63,7 +63,7 @@ export function Layout({
   onLogout,
   onNotify,
   pageTitle,
-  ssoAuthority = 'https://minisso.onrender.com',
+  ssoAuthority = '',
   children
 }) {
   const [navQuery, setNavQuery] = useState('');
@@ -222,6 +222,7 @@ export function Layout({
           </div>
 
           <div className="topbar-actions">
+            <VinaLanguageSwitcher />
             <button
               type="button"
               className="btn btn-sm"
