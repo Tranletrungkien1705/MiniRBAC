@@ -198,7 +198,7 @@ export function BreakGlassPage({ onNotify }) {
         <div className="kpi-card">
           <div className="kpi-label">Chờ Hậu kiểm Bắt buộc</div>
           <div className="kpi-value" style={{ color: '#b45309' }}>{sum.postReviewPending || 0}</div>
-          <div className="kpi-sub">Cần đối chiếu Audit Hash-Chain trong 24h</div>
+          <div className="kpi-sub">Cần đối chiếu nhật ký kiểm toán trong 24 giờ</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Đã Hậu kiểm &amp; Đóng</div>

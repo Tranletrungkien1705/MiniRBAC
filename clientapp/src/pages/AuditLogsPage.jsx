@@ -33,7 +33,7 @@ export function AuditLogsPage({ onNotify }) {
   useVinaPageExport({
     title: 'Nhật ký Kiểm toán Bất biến',
     onExportExcel: () => exportTableXlsx(
-      'Nhật ký Kiểm toán Bất biến (Append-Only SHA-256 Hash Chain)',
+      'Nhật ký Kiểm toán (chỉ ghi thêm, không thể sửa)',
       'NhatKyKiemToan',
       ['ID', 'Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả', 'EntryHash (SHA-256)'],
       (data.items || []).map((a) => [
@@ -71,7 +71,7 @@ export function AuditLogsPage({ onNotify }) {
     <div className="card">
       <div className="card-header">
         <div>
-          <h2 className="card-title">Nhật ký Kiểm toán Bất biến (Append-Only SHA-256 Hash Chain)</h2>
+          <h2 className="card-title">Nhật ký Kiểm toán (chỉ ghi thêm, không thể sửa)</h2>
           {chainStatus && (
             <div style={{ marginTop: 4 }}>
               <span className={`badge ${chainStatus.valid ? 'badge-green' : 'badge-red'}`}>
@@ -81,7 +81,7 @@ export function AuditLogsPage({ onNotify }) {
           )}
         </div>
         <button type="button" className="btn btn-primary btn-sm" onClick={verifyChain}>
-          Xác minh Toàn vẹn Hash Chain
+          Kiểm tra Tính toàn vẹn Nhật ký
         </button>
       </div>
 

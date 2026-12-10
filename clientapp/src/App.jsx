@@ -16,22 +16,22 @@ import { SodDetectorPage } from './pages/SodDetectorPage';
 
 const ROUTE_TITLES = {
   '/': 'Tổng quan An ninh Phân quyền',
-  '/matrix': 'Ma trận Phân quyền RBAC',
-  '/access-requests': 'Yêu cầu Truy cập & Cấp quyền JIT',
-  '/break-glass': 'Nâng quyền Khẩn cấp Break-Glass',
-  '/sod-detector': 'Phát hiện Xung đột Quyền (SoD)',
-  '/policy-evaluator': 'Mô phỏng Chính sách ABAC & What-If',
+  '/matrix': 'Bảng Phân quyền theo Vai trò',
+  '/access-requests': 'Yêu cầu Truy cập & Cấp quyền Tạm thời',
+  '/break-glass': 'Cấp quyền Khẩn cấp',
+  '/sod-detector': 'Phát hiện Xung đột Quyền hạn',
+  '/policy-evaluator': 'Thử Chính sách Truy cập',
   '/recertification': 'Rà soát Định kỳ Theo Quý',
-  '/reports': 'Zero-Trust & SoD Risk Heatmap BI',
-  '/audit-logs': 'Nhật ký Kiểm toán Bất biến',
-  '/masters/roles': 'Master Vai trò & Phân cấp',
-  '/masters/permissions': 'Master Quyền & Phân loại PII',
-  '/masters/scopes': 'Master Phạm vi Đơn vị & Kho',
-  '/masters/users': 'Master Danh bạ Nhân sự',
-  '/masters/assignments': 'Master Gán Vai trò & JIT',
-  '/masters/sod-rules': 'Master Quy tắc Xung đột SoD',
-  '/masters/abac-policies': 'Master Chính sách ABAC',
-  '/masters/orgs': 'Master Tổ chức & Thuê bao'
+  '/reports': 'Báo cáo Rủi ro Phân quyền',
+  '/audit-logs': 'Nhật ký Kiểm toán (không thể sửa)',
+  '/masters/roles': 'Danh mục Vai trò & Phân cấp',
+  '/masters/permissions': 'Danh mục Quyền & Phân loại PII',
+  '/masters/scopes': 'Danh mục Phạm vi Đơn vị & Kho',
+  '/masters/users': 'Danh mục Danh bạ Nhân sự',
+  '/masters/assignments': 'Danh mục Gán Vai trò & Quyền Tạm thời',
+  '/masters/sod-rules': 'Danh mục Quy tắc Xung đột Quyền hạn',
+  '/masters/abac-policies': 'Danh mục Chính sách Truy cập',
+  '/masters/orgs': 'Danh mục Tổ chức & Thuê bao'
 };
 
 function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
@@ -43,7 +43,7 @@ function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
           <div className="brand-badge">RB</div>
           <div style={{ textAlign: 'left' }}>
             <div style={{ fontSize: 19, fontWeight: 800 }}>MiniRBAC</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>Quản trị Phân quyền Zero-Trust · SoD · Break-Glass</div>
+            <div style={{ fontSize: 12, color: '#64748b' }}>Quản lý Phân quyền An toàn</div>
           </div>
         </div>
         <p style={{ fontSize: 13.5, color: '#475569', lineHeight: 1.5, margin: '8px 0 18px' }}>

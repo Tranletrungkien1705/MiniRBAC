@@ -1,44 +1,44 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useVinaPageExportContext } from '../vinacore-ui';
 import { ModalBackdrop } from './BackdropOverlay';
 
 const NAV_GROUPS = [
   {
-    label: 'Tầng 1 · Khởi tạo & Đầu vào (Input)',
+    label: 'Thiết lập ban đầu',
     items: [
       { to: '/', label: 'Tổng quan An ninh', end: true },
       { to: '/masters/orgs', label: 'Tổ chức & Thuê bao' },
       { to: '/masters/scopes', label: 'Ứng dụng & Cây Phạm vi' },
       { to: '/masters/users', label: 'Danh bạ Nhân sự' },
       { to: '/masters/roles', label: 'Vai trò & Phân cấp' },
-      { to: '/masters/permissions', label: 'Quyền & Nhãn PII' }
+      { to: '/masters/permissions', label: 'Quyền & Dữ liệu nhạy cảm' }
     ]
   },
   {
-    label: 'Tầng 2 · Xử lý Ma trận & JIT (Process)',
+    label: 'Phân quyền & Cấp quyền',
     items: [
-      { to: '/matrix', label: 'Ma trận Phân quyền & ABAC' },
-      { to: '/access-requests', label: 'Yêu cầu Truy cập & Check SoD' },
-      { to: '/masters/assignments', label: 'Gán Vai trò & Quyền JIT' },
-      { to: '/masters/abac-policies', label: 'Chính sách ABAC' }
+      { to: '/matrix', label: 'Bảng Phân quyền' },
+      { to: '/access-requests', label: 'Yêu cầu Truy cập' },
+      { to: '/masters/assignments', label: 'Gán Vai trò & Quyền Tạm thời' },
+      { to: '/masters/abac-policies', label: 'Chính sách Truy cập' }
     ]
   },
   {
-    label: 'Tầng 3 · Phê duyệt, Break-Glass & SoD',
+    label: 'Phê duyệt & Xung đột quyền',
     items: [
-      { to: '/break-glass', label: 'Khẩn cấp Break-Glass & 24h' },
-      { to: '/sod-detector', label: 'Xung đột SoD & Quyền Ngủ đông' },
-      { to: '/masters/sod-rules', label: 'Quy tắc Xung đột SoD' },
+      { to: '/break-glass', label: 'Cấp quyền Khẩn cấp (24 giờ)' },
+      { to: '/sod-detector', label: 'Xung đột & Quyền lâu không dùng' },
+      { to: '/masters/sod-rules', label: 'Quy tắc Xung đột Quyền hạn' },
       { to: '/recertification', label: 'Rà soát Định kỳ Theo Quý' }
     ]
   },
   {
-    label: 'Tầng 4 · Kiểm soát PDP, NĐ 13 & BI',
+    label: 'Kiểm soát & Báo cáo',
     items: [
-      { to: '/policy-evaluator', label: 'Mô phỏng PDP & Dữ liệu NĐ 13' },
-      { to: '/audit-logs', label: 'Nhật ký Bất biến' },
-      { to: '/reports', label: 'Zero-Trust & SoD Heatmap BI' }
+      { to: '/policy-evaluator', label: 'Thử Chính sách & Dữ liệu cá nhân' },
+      { to: '/audit-logs', label: 'Nhật ký Kiểm toán' },
+      { to: '/reports', label: 'Báo cáo Rủi ro Phân quyền' }
     ]
   }
 ];
@@ -54,13 +54,6 @@ const EXPORT_ROUTE_PREFIXES = [
   '/reports',
   '/audit-logs'
 ];
-
-function findActiveGroupLabel(pathname) {
-  const g = NAV_GROUPS.find((grp) =>
-    grp.items.some((i) => (i.end ? pathname === i.to : pathname === i.to || pathname.startsWith(`${i.to}/`)))
-  );
-  return g ? g.label : NAV_GROUPS[0].label;
-}
 
 export function Layout({
   session,
@@ -80,12 +73,7 @@ export function Layout({
   const [accountOpen, setAccountOpen] = useState(false);
   const pageExport = useVinaPageExportContext();
   const { pathname } = useLocation();
-  const [openGroups, setOpenGroups] = useState(() => [findActiveGroupLabel(pathname)]);
-
-  useEffect(() => {
-    const label = findActiveGroupLabel(pathname);
-    setOpenGroups((prev) => (prev.includes(label) ? prev : [...prev, label]));
-  }, [pathname]);
+  const [openGroups, setOpenGroups] = useState([]);
 
   const toggleGroup = (label) =>
     setOpenGroups((prev) => (prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label]));
@@ -145,7 +133,7 @@ export function Layout({
           <div className="brand-badge">RB</div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="brand-title">MiniRBAC</div>
-            <div className="brand-sub">Zero-Trust · SoD · Break-Glass</div>
+            <div className="brand-sub">Quản lý Phân quyền</div>
           </div>
           <button
             type="button"
@@ -302,7 +290,7 @@ export function Layout({
                   rel="noreferrer"
                   style={{ color: 'var(--teal)', fontWeight: 600, fontSize: 12.5, textDecoration: 'none' }}
                 >
-                  Quản lý Đồng thuận NĐ 13/2023 tại MiniSSO →
+                  Quản lý Đồng ý Dữ liệu cá nhân tại MiniSSO →
                 </a>
                 <button type="button" className="btn btn-sm" onClick={() => setAccountOpen(false)}>Đóng</button>
               </div>
