@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { apiFetch, setUnauthorizedHandler } from './api';
 import { Layout } from './components/Layout';
-import { VinaCopilotDrawer, VinaPageExportProvider } from './vinacore-ui';
+import { VinaAppRail, VinaCopilotDrawer, VinaPageExportProvider } from './vinacore-ui';
 import { AccessRequestsPage } from './pages/AccessRequestsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BiReportsPage } from './pages/BiReportsPage';
@@ -184,7 +184,9 @@ function AppInner() {
   const pageTitle = ROUTE_TITLES[location.pathname] || 'MiniRBAC Governance';
 
   return (
-    <>
+    <div style={{ display: 'flex', flexDirection: 'row', width: '100%' }}>
+      <VinaAppRail activeKey="SSO" />
+      <div style={{ flex: 1, minWidth: 0 }}>
       {(
 
         <Layout
@@ -219,6 +221,7 @@ function AppInner() {
           </Routes>
         </Layout>
       )}
+      </div>
 
       <VinaCopilotDrawer
         key={session?.authenticated ? 'auth' : 'guest'}
@@ -239,7 +242,7 @@ function AppInner() {
           {toast.msg}
         </div>
       )}
-    </>
+    </div>
   );
 }
 
