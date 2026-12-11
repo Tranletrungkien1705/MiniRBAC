@@ -1,12 +1,12 @@
 :root {
-  --bg: #f1f5f9;
+  --bg: #f8fafc;
   --surface: #ffffff;
   --surface-alt: #f8fafc;
   --border: #e2e8f0;
   --text: #0f172a;
-  --muted: #475569;
-  --teal: #0f766e;
-  --teal-hover: #0d625b;
+  --muted: #64748b;
+  --teal: #00703c;
+  --teal-hover: #005a30;
   --teal-soft: #ecfdf5;
   --blue: #1d4ed8;
   --blue-soft: #eff6ff;
@@ -14,7 +14,7 @@
   --amber-soft: #fffbeb;
   --red: #dc2626;
   --red-soft: #fef2f2;
-  --green: #059669;
+  --green: #00703c;
   --green-soft: #ecfdf5;
   --sidebar-w: 264px;
 }
@@ -29,7 +29,7 @@ html, body, #root {
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 13.5px;
   line-height: 1.45;
   max-width: 100%;
@@ -46,21 +46,22 @@ html, body, #root {
 
 .sidebar {
   width: var(--sidebar-w);
-  flex-shrink: 0;
-  background: #0f172a;
-  color: #e2e8f0;
+  flex: 0 0 var(--sidebar-w);
+  background: #ffffff;
+  color: #0f172a;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid #1e293b;
-  height: 100vh;
+  border-right: 1px solid #e2e8f0;
+  height: 100dvh;
   position: sticky;
   top: 0;
   overflow-y: auto;
+  transition: width 0.2s ease, flex-basis 0.2s ease, opacity 0.2s ease;
 }
 
 .brand {
-  padding: 16px 16px 12px;
-  border-bottom: 1px solid #1e293b;
+  padding: 14px;
+  border-bottom: 1px solid #e2e8f0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -70,7 +71,7 @@ html, body, #root {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #14b8a6, #0f766e);
+  background: linear-gradient(135deg, #008a4a, #00703c);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -81,15 +82,15 @@ html, body, #root {
 }
 
 .brand-title {
-  font-weight: 700;
+  font-weight: 800;
   font-size: 15px;
-  color: #fff;
+  color: #0f172a;
   letter-spacing: -0.01em;
 }
 
 .brand-sub {
   font-size: 11px;
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .sidebar-filter {
@@ -98,30 +99,34 @@ html, body, #root {
 
 .sidebar-filter input {
   width: 100%;
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 7px;
-  padding: 7px 10px;
-  color: #f8fafc;
-  font-size: 12.5px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: #0f172a;
+  font-size: 13px;
   outline: none;
 }
 
 .sidebar-filter input:focus {
-  border-color: #14b8a6;
+  border-color: #00703c;
+  background: #ffffff;
+}
+
+.sidebar-nav {
+  padding: 6px 10px 20px;
 }
 
 .nav-group {
-  padding: 8px 10px;
+  margin-top: 8px;
 }
 
 .nav-group-label {
-  font-size: 10.5px;
+  font-size: 12.8px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #64748b;
-  padding: 4px 8px 6px;
+  letter-spacing: 0.01em;
+  color: #0f172a;
+  padding: 8px 10px;
 }
 
 .nav-item {
@@ -129,42 +134,46 @@ html, body, #root {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
-  border-radius: 7px;
-  color: #cbd5e1;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: #334155;
   text-decoration: none;
-  font-size: 12.8px;
-  margin-bottom: 2px;
+  font-size: 13px;
+  font-weight: 500;
+  margin-top: 2px;
   transition: background 0.12s, color 0.12s;
 }
 
 .nav-item:hover {
-  background: #1e293b;
-  color: #fff;
+  background: #f1f5f9;
+  color: #00703c;
 }
 
 .nav-item.active {
-  background: #0f766e;
-  color: #fff;
-  font-weight: 600;
+  background: #ecfdf5;
+  color: #00703c;
+  font-weight: 700;
+  box-shadow: inset 3px 0 0 #00703c;
 }
 
 .main-col {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
 }
 
 .topbar {
-  background: #ffffff;
-  color: #0e223d;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
   border-bottom: 1px solid #e2e8f0;
   padding: 10px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   position: sticky;
   top: 0;
   z-index: 30;
@@ -174,15 +183,18 @@ html, body, #root {
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .topbar-title {
-  font-size: 15.5px;
+  font-size: 15px;
   font-weight: 700;
-  color: #0e223d;
+  color: #0f172a;
   margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar .btn-primary {
@@ -196,6 +208,12 @@ html, body, #root {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.topbar-user-btn {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .page-content {
@@ -519,23 +537,26 @@ tr:hover td {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
   color: var(--text);
   font-size: 16px;
   cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
 }
 
-.sidebar {
-  transition: width 0.2s ease, opacity 0.2s ease;
+.sidebar-toggle-btn:hover {
+  background: var(--surface-alt);
+  border-color: #cbd5e1;
 }
 
 .sidebar.collapsed {
   width: 0;
+  flex: 0 0 0;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -546,18 +567,38 @@ tr:hover td {
 
 .nav-group-toggle {
   width: 100%;
+  min-height: 36px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: transparent;
+  gap: 6px;
+  background: #f8fafc;
   border: 0;
+  border-left: 3px solid #00703c;
+  border-radius: 8px;
   cursor: pointer;
   text-align: left;
   font-family: inherit;
+  transition: background 0.12s, color 0.12s;
 }
 
 .nav-group-toggle:hover {
-  color: #cbd5e1;
+  background: #ecfdf5;
+  color: #00703c;
+}
+
+.nav-group-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: #64748b;
+}
+
+.nav-group-toggle:hover .nav-group-chev {
+  color: #00703c;
 }
 
 .page-subbar {
@@ -573,10 +614,10 @@ tr:hover td {
   display: none;
   width: 34px;
   height: 34px;
-  border: none;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: #f8fafc;
+  color: #0f172a;
   font-size: 16px;
   cursor: pointer;
 }
@@ -614,8 +655,9 @@ svg {
     bottom: 0;
     height: 100dvh;
     width: min(290px, 84vw);
+    flex: 0 0 auto;
     min-width: 0;
-    border-right: 1px solid #1e293b;
+    border-right: 1px solid #e2e8f0;
     overflow-y: auto;
     opacity: 1;
     pointer-events: auto;

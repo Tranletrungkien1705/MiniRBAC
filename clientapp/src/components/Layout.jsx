@@ -1,7 +1,70 @@
 import React, { useMemo, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { useVinaPageExportContext, VinaLanguageSwitcher } from '../vinacore-ui';
+import {
+  useVinaPageExportContext,
+  VinaAppSwitcherButton,
+  VinaLanguageSwitcher,
+  VinaNotifBell
+} from '../vinacore-ui';
 import { ModalBackdrop } from './BackdropOverlay';
+
+const MenuIcon = () => (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <line x1="4" x2="20" y1="12" y2="12" />
+    <line x1="4" x2="20" y1="6" y2="6" />
+    <line x1="4" x2="20" y1="18" y2="18" />
+  </svg>
+);
+
+const PanelLeftCloseIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M9 3v18" />
+    <path d="m16 15-3-3 3-3" />
+  </svg>
+);
+
+const PanelLeftOpenIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M9 3v18" />
+    <path d="m14 9 3 3-3 3" />
+  </svg>
+);
+
+const CloseIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M18 6 6 18" />
+    <path d="m6 6 12 12" />
+  </svg>
+);
+
+const ChevronDownIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
+
+const ChevronRightIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m9 18 6-6-6-6" />
+  </svg>
+);
+
+const ShieldCheckIcon = () => (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+    <path d="m9 12 2 2 4-4" />
+  </svg>
+);
+
+const LogOutIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <polyline points="16 17 21 12 16 7" />
+    <line x1="21" x2="9" y1="12" y2="12" />
+  </svg>
+);
 
 const NAV_GROUPS = [
   {
@@ -73,10 +136,10 @@ export function Layout({
   const [accountOpen, setAccountOpen] = useState(false);
   const pageExport = useVinaPageExportContext();
   const { pathname } = useLocation();
-  const [openGroups, setOpenGroups] = useState([]);
+  const [openGroups, setOpenGroups] = useState({});
 
   const toggleGroup = (label) =>
-    setOpenGroups((prev) => (prev.includes(label) ? prev.filter((l) => l !== label) : [...prev, label]));
+    setOpenGroups((prev) => ({ ...prev, [label]: !prev[label] }));
 
   const exportAllowed = EXPORT_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
   const canExcel = exportAllowed && !!pageExport?.onExportExcel;
@@ -130,7 +193,7 @@ export function Layout({
         aria-label="Điều hướng chính"
       >
         <div className="brand">
-          <div className="brand-badge">RB</div>
+          <div className="brand-badge"><ShieldCheckIcon /></div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="brand-title">MiniRBAC</div>
             <div className="brand-sub">Quản lý Phân quyền</div>
@@ -141,7 +204,7 @@ export function Layout({
             aria-label="Đóng menu"
             onClick={() => setMobileNavOpen(false)}
           >
-            ✕
+            <CloseIcon />
           </button>
         </div>
 
@@ -151,36 +214,41 @@ export function Layout({
             value={navQuery}
             onChange={(e) => setNavQuery(e.target.value)}
             placeholder="Lọc nhanh danh mục..."
+            aria-label="Lọc nhanh danh mục..."
           />
         </div>
 
-        {filteredGroups.map((group) => {
-          const isOpen = navQuery.trim() !== '' || openGroups.includes(group.label);
-          return (
-          <div className="nav-group" key={group.label}>
-            <button
-              type="button"
-              className="nav-group-label nav-group-toggle"
-              aria-expanded={isOpen}
-              onClick={() => toggleGroup(group.label)}
-            >
-              <span>{group.label}</span>
-              <span aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
-            </button>
-            {isOpen && group.items.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={() => setMobileNavOpen(false)}
-                className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-              >
-                <span>{item.label}</span>
-              </NavLink>
-            ))}
-          </div>
-          );
-        })}
+        <nav className="sidebar-nav">
+          {filteredGroups.map((group) => {
+            const isOpen = navQuery.trim() !== '' || Boolean(openGroups[group.label]);
+            return (
+              <div className="nav-group" key={group.label}>
+                <button
+                  type="button"
+                  className="nav-group-label nav-group-toggle"
+                  aria-expanded={isOpen}
+                  onClick={() => toggleGroup(group.label)}
+                >
+                  <span>{group.label}</span>
+                  <span className="nav-group-chev" aria-hidden="true">
+                    {isOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                  </span>
+                </button>
+                {isOpen && group.items.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    onClick={() => setMobileNavOpen(false)}
+                    className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+                  >
+                    <span>{item.label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
       </aside>
 
       <div className="main-col">
@@ -193,7 +261,7 @@ export function Layout({
               aria-expanded={mobileNavOpen}
               onClick={() => setMobileNavOpen((v) => !v)}
             >
-              ☰
+              <MenuIcon />
             </button>
             <button
               type="button"
@@ -202,8 +270,9 @@ export function Layout({
               title="Thu gọn / mở thanh bên"
               onClick={() => setSidebarCollapsed((v) => !v)}
             >
-              {sidebarCollapsed ? '☰' : '⇄'}
+              {sidebarCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
             </button>
+            <VinaAppSwitcherButton />
             <h1 className="topbar-title">{pageTitle}</h1>
             {orgs?.length > 0 && (
               <select
@@ -222,17 +291,19 @@ export function Layout({
           </div>
 
           <div className="topbar-actions">
+            <VinaNotifBell />
             <VinaLanguageSwitcher />
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm topbar-user-btn"
               title="Thông tin tài khoản MiniSSO"
               onClick={() => setAccountOpen(true)}
             >
               [{tenantTag}] {userLabel}
             </button>
             <button type="button" className="btn btn-sm" onClick={onLogout}>
-              Đăng xuất
+              <LogOutIcon />
+              <span>Đăng xuất</span>
             </button>
           </div>
         </header>

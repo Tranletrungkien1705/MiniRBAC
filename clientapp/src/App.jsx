@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { apiFetch, setUnauthorizedHandler } from './api';
 import { Layout } from './components/Layout';
-import { VinaAppRail, VinaCopilotDrawer, VinaPageExportProvider } from './vinacore-ui';
+import { VinaCopilotDrawer, VinaPageExportProvider, VinaRowDetailHost } from './vinacore-ui';
 import { AccessRequestsPage } from './pages/AccessRequestsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BiReportsPage } from './pages/BiReportsPage';
@@ -184,44 +184,39 @@ function AppInner() {
   const pageTitle = ROUTE_TITLES[location.pathname] || 'MiniRBAC Governance';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'row', width: '100%' }}>
-      <VinaAppRail activeKey="SSO" />
-      <div style={{ flex: 1, minWidth: 0 }}>
-      {(
+    <>
+      <VinaRowDetailHost />
+      <Layout
+        session={session}
+        orgs={orgs}
+        currentOrgId={currentOrgId}
+        onSwitchOrg={switchOrg}
+        onLogout={logout}
+        onNotify={notify}
+        pageTitle={pageTitle}
+        ssoAuthority={ssoAuthority}
+      >
+        <Routes>
+          <Route path="/" element={<DashboardPage onNotify={notify} />} />
+          <Route path="/matrix" element={<MatrixPage onNotify={notify} />} />
+          <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} />} />
+          <Route path="/break-glass" element={<BreakGlassPage onNotify={notify} />} />
+          <Route path="/sod-detector" element={<SodDetectorPage onNotify={notify} />} />
+          <Route path="/policy-evaluator" element={<PolicyEvaluatorPage onNotify={notify} />} />
+          <Route path="/recertification" element={<RecertificationPage onNotify={notify} />} />
+          <Route path="/reports" element={<BiReportsPage onNotify={notify} />} />
+          <Route path="/audit-logs" element={<AuditLogsPage onNotify={notify} />} />
 
-        <Layout
-          session={session}
-          orgs={orgs}
-          currentOrgId={currentOrgId}
-          onSwitchOrg={switchOrg}
-          onLogout={logout}
-          onNotify={notify}
-          pageTitle={pageTitle}
-          ssoAuthority={ssoAuthority}
-        >
-          <Routes>
-            <Route path="/" element={<DashboardPage onNotify={notify} />} />
-            <Route path="/matrix" element={<MatrixPage onNotify={notify} />} />
-            <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} />} />
-            <Route path="/break-glass" element={<BreakGlassPage onNotify={notify} />} />
-            <Route path="/sod-detector" element={<SodDetectorPage onNotify={notify} />} />
-            <Route path="/policy-evaluator" element={<PolicyEvaluatorPage onNotify={notify} />} />
-            <Route path="/recertification" element={<RecertificationPage onNotify={notify} />} />
-            <Route path="/reports" element={<BiReportsPage onNotify={notify} />} />
-            <Route path="/audit-logs" element={<AuditLogsPage onNotify={notify} />} />
-
-            <Route path="/masters/roles" element={<MasterCrudPage type="roles" onNotify={notify} />} />
-            <Route path="/masters/permissions" element={<MasterCrudPage type="permissions" onNotify={notify} />} />
-            <Route path="/masters/scopes" element={<MasterCrudPage type="scopes" onNotify={notify} />} />
-            <Route path="/masters/users" element={<MasterCrudPage type="users" onNotify={notify} />} />
-            <Route path="/masters/assignments" element={<MasterCrudPage type="assignments" onNotify={notify} />} />
-            <Route path="/masters/sod-rules" element={<MasterCrudPage type="sodRules" onNotify={notify} />} />
-            <Route path="/masters/abac-policies" element={<MasterCrudPage type="abacPolicies" onNotify={notify} />} />
-            <Route path="/masters/orgs" element={<MasterCrudPage type="orgs" onNotify={notify} onOrgsChanged={loadOrgs} />} />
-          </Routes>
-        </Layout>
-      )}
-      </div>
+          <Route path="/masters/roles" element={<MasterCrudPage type="roles" onNotify={notify} />} />
+          <Route path="/masters/permissions" element={<MasterCrudPage type="permissions" onNotify={notify} />} />
+          <Route path="/masters/scopes" element={<MasterCrudPage type="scopes" onNotify={notify} />} />
+          <Route path="/masters/users" element={<MasterCrudPage type="users" onNotify={notify} />} />
+          <Route path="/masters/assignments" element={<MasterCrudPage type="assignments" onNotify={notify} />} />
+          <Route path="/masters/sod-rules" element={<MasterCrudPage type="sodRules" onNotify={notify} />} />
+          <Route path="/masters/abac-policies" element={<MasterCrudPage type="abacPolicies" onNotify={notify} />} />
+          <Route path="/masters/orgs" element={<MasterCrudPage type="orgs" onNotify={notify} onOrgsChanged={loadOrgs} />} />
+        </Routes>
+      </Layout>
 
       <VinaCopilotDrawer
         key={session?.authenticated ? 'auth' : 'guest'}
@@ -242,7 +237,7 @@ function AppInner() {
           {toast.msg}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
