@@ -34,8 +34,7 @@ const ROUTE_TITLES = {
   '/masters/orgs': 'Danh mục Tổ chức & Thuê bao'
 };
 
-function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
-  const ssoBase = (ssoAuthority || '').replace(/\/$/, '');
+function SsoLoginGate({ ssoError, onLogin }) {
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', padding: 16 }}>
       <div className="card" style={{ maxWidth: 460, width: '100%', padding: 28, textAlign: 'center' }}>
@@ -46,9 +45,6 @@ function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
             <div style={{ fontSize: 12, color: '#64748b' }}>Quản lý Phân quyền An toàn</div>
           </div>
         </div>
-        <p style={{ fontSize: 13.5, color: '#475569', lineHeight: 1.5, margin: '8px 0 18px' }}>
-          Hệ thống sử dụng <strong>MiniSSO Tập trung</strong> chuẩn OAuth2 / OIDC PKCE để đăng nhập một lần cho toàn bộ hệ sinh thái VinaCore.
-        </p>
         {ssoError && (
           <div className="badge badge-red" style={{ display: 'block', padding: '8px 12px', marginBottom: 14, whiteSpace: 'normal', textAlign: 'left' }}>
             {ssoError}
@@ -61,21 +57,8 @@ function SsoLoginGate({ ssoAuthority, ssoError, onLogin }) {
             className="btn btn-primary"
             style={{ justifyContent: 'center', padding: '11px 16px', fontSize: 14 }}
           >
-            Đăng nhập tập trung qua MiniSSO
+            Đăng nhập qua MiniSSO
           </button>
-          <a
-            href={`${ssoBase}/register`}
-            className="btn"
-            style={{ justifyContent: 'center', padding: '9px 14px', textDecoration: 'none' }}
-          >
-            Đăng ký tài khoản mới (Lần đầu)
-          </a>
-          <a
-            href={`${ssoBase}/portal`}
-            style={{ fontSize: 12.5, color: '#64748b', textDecoration: 'none', marginTop: 6 }}
-          >
-            ← Quay lại Cổng 39 Ứng dụng VinaCore
-          </a>
         </div>
       </div>
     </div>
@@ -124,7 +107,7 @@ function AppInner() {
     if (params.has('sso_error')) {
       params.delete('sso_error');
       const next = params.toString();
-      window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
+      window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`);
     }
     setUnauthorizedHandler(() => {
       setSession({ authenticated: false, checked: true });
@@ -159,17 +142,43 @@ function AppInner() {
 
   const startSsoLogin = useCallback(() => {
     const base = session?.ssoLoginUrl || '/api/auth/sso/login';
-    const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
+    const returnTo = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
     window.location.assign(`${base}${base.includes('?') ? '&' : '?'}returnTo=${returnTo}`);
   }, [session?.ssoLoginUrl]);
 
+  const ssoRetrying = Boolean(
+    ssoError &&
+      (() => {
+        try {
+          return sessionStorage.getItem('vc_sso_retried') !== '1';
+        } catch {
+          return false;
+        }
+      })()
+  );
+
   useEffect(() => {
-    if (session.checked && !session.authenticated && !ssoError) {
-      startSsoLogin();
+    if (session.authenticated) {
+      try { sessionStorage.removeItem('vc_sso_retried'); } catch {}
+      return;
     }
+    if (!session.checked) return;
+    if (!ssoError) {
+      startSsoLogin();
+      return;
+    }
+    try {
+      if (sessionStorage.getItem('vc_sso_retried') !== '1') {
+        const t = setTimeout(() => {
+          try { sessionStorage.setItem('vc_sso_retried', '1'); } catch {}
+          startSsoLogin();
+        }, 1200);
+        return () => clearTimeout(t);
+      }
+    } catch {}
   }, [session.checked, session.authenticated, ssoError, startSsoLogin]);
 
-  if (!session.checked || (!session.authenticated && !ssoError)) {
+  if (!session.checked || (!session.authenticated && (!ssoError || ssoRetrying))) {
     return (
       <div style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#0f172a', color: '#e2e8f0', padding: 16, textAlign: 'center' }}>
         Đang đồng bộ phiên đăng nhập tập trung MiniSSO...
@@ -178,7 +187,7 @@ function AppInner() {
   }
 
   if (!session.authenticated) {
-    return <SsoLoginGate ssoAuthority={ssoAuthority} ssoError={ssoError} onLogin={startSsoLogin} />;
+    return <SsoLoginGate ssoError={ssoError} onLogin={startSsoLogin} />;
   }
 
   const pageTitle = ROUTE_TITLES[location.pathname] || 'MiniRBAC Governance';
