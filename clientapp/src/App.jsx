@@ -4,9 +4,11 @@ import { apiFetch, setUnauthorizedHandler } from './api';
 import { Layout } from './components/Layout';
 import { VinaCopilotDrawer, VinaPageExportProvider, VinaRowDetailHost } from './vinacore-ui';
 import { AccessRequestsPage } from './pages/AccessRequestsPage';
+import { AccessRequestDetailPage } from './pages/AccessRequestDetailPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BiReportsPage } from './pages/BiReportsPage';
 import { BreakGlassPage } from './pages/BreakGlassPage';
+import { BreakGlassDetailPage } from './pages/BreakGlassDetailPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { MasterCrudPage } from './pages/MasterCrudPages';
 import { MatrixPage } from './pages/MatrixPage';
@@ -192,10 +194,12 @@ function AppInner() {
   }
 
   const pageTitle = ROUTE_TITLES[location.pathname]
-    || (location.pathname.startsWith('/masters/roles/') ? `Hồ sơ Vai trò ${decodeURIComponent(location.pathname.slice('/masters/roles/'.length))}`
-      : location.pathname.startsWith('/masters/users/') ? `Hồ sơ Nhân sự ${decodeURIComponent(location.pathname.slice('/masters/users/'.length))}`
-        : location.pathname.startsWith('/recertification/') ? 'Chi tiết Chiến dịch Rà soát Định kỳ'
-          : 'MiniRBAC Governance');
+    || (location.pathname.startsWith('/access-requests/') ? `Chi tiết Yêu cầu Truy cập #${decodeURIComponent(location.pathname.slice('/access-requests/'.length))}`
+      : location.pathname.startsWith('/break-glass/') ? `Hồ sơ Break-Glass #${decodeURIComponent(location.pathname.slice('/break-glass/'.length))}`
+        : location.pathname.startsWith('/masters/roles/') ? `Hồ sơ Vai trò ${decodeURIComponent(location.pathname.slice('/masters/roles/'.length))}`
+          : location.pathname.startsWith('/masters/users/') ? `Hồ sơ Nhân sự ${decodeURIComponent(location.pathname.slice('/masters/users/'.length))}`
+            : location.pathname.startsWith('/recertification/') ? 'Chi tiết Chiến dịch Rà soát Định kỳ'
+              : 'MiniRBAC Governance');
 
   return (
     <>
@@ -214,7 +218,9 @@ function AppInner() {
           <Route path="/" element={<DashboardPage onNotify={notify} />} />
           <Route path="/matrix" element={<MatrixPage onNotify={notify} />} />
           <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} />} />
+          <Route path="/access-requests/:id" element={<AccessRequestDetailPage onNotify={notify} />} />
           <Route path="/break-glass" element={<BreakGlassPage onNotify={notify} />} />
+          <Route path="/break-glass/:id" element={<BreakGlassDetailPage onNotify={notify} />} />
           <Route path="/sod-detector" element={<SodDetectorPage onNotify={notify} />} />
           <Route path="/policy-evaluator" element={<PolicyEvaluatorPage onNotify={notify} />} />
           <Route path="/recertification" element={<RecertificationPage onNotify={notify} />} />

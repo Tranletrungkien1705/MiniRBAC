@@ -1257,12 +1257,12 @@ export function UserDetailPage({ onNotify }) {
                   </thead>
                   <tbody>
                     {requests.map((r) => (
-                      <tr key={r.id}>
-                        <td className="mono">{r.ticketCode || `#${r.id}`}</td>
+                      <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/access-requests/${r.id}`)}>
+                        <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>{r.requestNo || r.ticketCode || `#${r.id}`}</td>
                         <td><span className="badge badge-blue mono">{r.roleCode}</span></td>
                         <td>{r.durationHours ? `${r.durationHours}h` : 'Vĩnh viễn'}</td>
                         <td><span className={`badge ${riskBadgeClass(r.status)}`}>{r.status}</span></td>
-                        <td>{r.justification || r.reason || '—'}</td>
+                        <td>{r.businessReason || r.justification || r.reason || '—'}</td>
                         <td style={{ fontSize: 12 }}>{fmtDate(r.createdAtUtc)}</td>
                       </tr>
                     ))}
@@ -1289,11 +1289,14 @@ export function UserDetailPage({ onNotify }) {
                   </thead>
                   <tbody>
                     {breakGlass.map((b) => (
-                      <tr key={b.id}>
-                        <td className="mono">{b.incidentRef || `#${b.id}`}</td>
+                      <tr key={b.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/break-glass/${b.id}`)}>
+                        <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>
+                          {b.sessionNo || b.incidentTicketNo || b.incidentRef || `#${b.id}`}
+                          {b.incidentTicketNo && b.sessionNo ? ` (${b.incidentTicketNo})` : ''}
+                        </td>
                         <td><span className="badge badge-red mono">{b.roleCode}</span></td>
                         <td><span className={`badge ${riskBadgeClass(b.status)}`}>{b.status}</span></td>
-                        <td style={{ fontSize: 12 }}>{b.approverL1 || '—'} / {b.approverL2 || '—'}</td>
+                        <td style={{ fontSize: 12 }}>{b.firstApprover || b.approverL1 || '—'} / {b.secondApprover || b.approverL2 || '—'}</td>
                         <td style={{ fontSize: 12 }}>{fmtDate(b.expiresAtUtc)}</td>
                       </tr>
                     ))}

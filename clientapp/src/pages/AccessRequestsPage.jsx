@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
@@ -14,6 +15,7 @@ const STATUS_BADGE = {
 };
 
 export function AccessRequestsPage({ onNotify }) {
+  const navigate = useNavigate();
   const [data, setData] = useState({ items: [], total: 0, page: 1, pageSize: 15, totalPages: 1 });
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -174,7 +176,7 @@ export function AccessRequestsPage({ onNotify }) {
         )}
       />
 
-      <div className="table-wrap">
+      <div className="table-wrap" data-no-row-detail="true">
         <table>
           <thead>
             <tr>
@@ -190,8 +192,12 @@ export function AccessRequestsPage({ onNotify }) {
           </thead>
           <tbody>
             {data.items.map((rq) => (
-              <tr key={rq.id}>
-                <td className="mono" style={{ fontWeight: 700 }}>{rq.requestNo}</td>
+              <tr
+                key={rq.id}
+                style={{ cursor: 'pointer' }}
+                onClick={() => navigate(`/access-requests/${rq.id}`)}
+              >
+                <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>{rq.requestNo}</td>
                 <td>
                   <div>{rq.targetUserKey}</div>
                   <div style={{ fontSize: 11, color: '#64748b' }}>Lý do: {rq.businessReason}</div>
@@ -212,8 +218,15 @@ export function AccessRequestsPage({ onNotify }) {
                 <td className="mono" style={{ fontSize: 11 }}>
                   {rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—'}
                 </td>
-                <td>
+                <td onClick={(e) => e.stopPropagation()}>
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-teal"
+                      onClick={() => navigate(`/access-requests/${rq.id}`)}
+                    >
+                      Chi tiết
+                    </button>
                     {rq.status === 'Requested' && (
                       <>
                         <button type="button" className="btn btn-sm btn-primary" onClick={() => runAction(rq.id, 'MANAGER_APPROVE')}>Duyệt Quản lý</button>
