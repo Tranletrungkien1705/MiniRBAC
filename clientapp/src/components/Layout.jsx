@@ -1,58 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   useVinaPageExportContext,
-  VinaAppSwitcherButton,
   VinaLanguageSwitcher,
-  VinaNotifBell
+  VinaNotifBell,
+  VinaSkyTopbar
 } from '../vinacore-ui';
 import { ModalBackdrop } from './BackdropOverlay';
 
-const MenuIcon = () => (
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <line x1="4" x2="20" y1="12" y2="12" />
-    <line x1="4" x2="20" y1="6" y2="6" />
-    <line x1="4" x2="20" y1="18" y2="18" />
-  </svg>
-);
-
-const PanelLeftCloseIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect width="18" height="18" x="3" y="3" rx="2" />
-    <path d="M9 3v18" />
-    <path d="m16 15-3-3 3-3" />
-  </svg>
-);
-
-const PanelLeftOpenIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect width="18" height="18" x="3" y="3" rx="2" />
-    <path d="M9 3v18" />
-    <path d="m14 9 3 3-3 3" />
-  </svg>
-);
-
-const CloseIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M18 6 6 18" />
-    <path d="m6 6 12 12" />
-  </svg>
-);
-
-const ChevronDownIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="m6 9 6 6 6-6" />
-  </svg>
-);
-
-const ChevronRightIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="m9 18 6-6-6-6" />
-  </svg>
-);
-
 const ShieldCheckIcon = () => (
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
     <path d="m9 12 2 2 4-4" />
   </svg>
@@ -68,40 +25,44 @@ const LogOutIcon = () => (
 
 const NAV_GROUPS = [
   {
+    id: 'setup',
     label: 'Thiết lập ban đầu',
     items: [
-      { to: '/', label: 'Tổng quan An ninh', end: true },
-      { to: '/masters/orgs', label: 'Tổ chức & Thuê bao' },
-      { to: '/masters/scopes', label: 'Ứng dụng & Cây Phạm vi' },
-      { to: '/masters/users', label: 'Danh bạ Nhân sự' },
-      { to: '/masters/roles', label: 'Vai trò & Phân cấp' },
-      { to: '/masters/permissions', label: 'Quyền & Dữ liệu nhạy cảm' }
+      { id: 'overview', to: '/', label: 'Tổng quan An ninh', end: true },
+      { id: 'orgs', to: '/masters/orgs', label: 'Tổ chức & Thuê bao' },
+      { id: 'scopes', to: '/masters/scopes', label: 'Ứng dụng & Cây Phạm vi' },
+      { id: 'users', to: '/masters/users', label: 'Danh bạ Nhân sự' },
+      { id: 'roles', to: '/masters/roles', label: 'Vai trò & Phân cấp' },
+      { id: 'permissions', to: '/masters/permissions', label: 'Quyền & Dữ liệu nhạy cảm' }
     ]
   },
   {
+    id: 'grants',
     label: 'Phân quyền & Cấp quyền',
     items: [
-      { to: '/matrix', label: 'Bảng Phân quyền' },
-      { to: '/access-requests', label: 'Yêu cầu Truy cập' },
-      { to: '/masters/assignments', label: 'Gán Vai trò & Quyền Tạm thời' },
-      { to: '/masters/abac-policies', label: 'Chính sách Truy cập' }
+      { id: 'matrix', to: '/matrix', label: 'Bảng Phân quyền' },
+      { id: 'access-requests', to: '/access-requests', label: 'Yêu cầu Truy cập' },
+      { id: 'assignments', to: '/masters/assignments', label: 'Gán Vai trò & Quyền Tạm thời' },
+      { id: 'abac-policies', to: '/masters/abac-policies', label: 'Chính sách Truy cập' }
     ]
   },
   {
+    id: 'governance',
     label: 'Phê duyệt & Xung đột quyền',
     items: [
-      { to: '/break-glass', label: 'Cấp quyền Khẩn cấp (24 giờ)' },
-      { to: '/sod-detector', label: 'Xung đột & Quyền lâu không dùng' },
-      { to: '/masters/sod-rules', label: 'Quy tắc Xung đột Quyền hạn' },
-      { to: '/recertification', label: 'Rà soát Định kỳ Theo Quý' }
+      { id: 'break-glass', to: '/break-glass', label: 'Cấp quyền Khẩn cấp (24 giờ)' },
+      { id: 'sod-detector', to: '/sod-detector', label: 'Xung đột & Quyền lâu không dùng' },
+      { id: 'sod-rules', to: '/masters/sod-rules', label: 'Quy tắc Xung đột Quyền hạn' },
+      { id: 'recertification', to: '/recertification', label: 'Rà soát Định kỳ Theo Quý' }
     ]
   },
   {
+    id: 'audit',
     label: 'Kiểm soát & Báo cáo',
     items: [
-      { to: '/policy-evaluator', label: 'Thử Chính sách & Dữ liệu cá nhân' },
-      { to: '/audit-logs', label: 'Nhật ký Kiểm toán' },
-      { to: '/reports', label: 'Báo cáo Rủi ro Phân quyền' }
+      { id: 'policy-evaluator', to: '/policy-evaluator', label: 'Thử Chính sách & Dữ liệu cá nhân' },
+      { id: 'audit-logs', to: '/audit-logs', label: 'Nhật ký Kiểm toán' },
+      { id: 'reports', to: '/reports', label: 'Báo cáo Rủi ro Phân quyền' }
     ]
   }
 ];
@@ -129,30 +90,17 @@ export function Layout({
   ssoAuthority = '',
   children
 }) {
-  const [navQuery, setNavQuery] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const pageExport = useVinaPageExportContext();
   const { pathname } = useLocation();
-  const [openGroups, setOpenGroups] = useState({});
-
-  const toggleGroup = (label) =>
-    setOpenGroups((prev) => ({ ...prev, [label]: !prev[label] }));
+  const navigate = useNavigate();
 
   const exportAllowed = EXPORT_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
   const canExcel = exportAllowed && !!pageExport?.onExportExcel;
   const canPdf = exportAllowed && !!pageExport?.onExportPdf;
 
-  const filteredGroups = useMemo(() => {
-    const q = navQuery.trim().toLowerCase();
-    if (!q) return NAV_GROUPS;
-    return NAV_GROUPS.map((g) => ({
-      ...g,
-      items: g.items.filter((i) => i.label.toLowerCase().includes(q))
-    })).filter((g) => g.items.length > 0);
-  }, [navQuery]);
+  const topbarGroups = useMemo(() => NAV_GROUPS, []);
 
   const handleExport = async (kind) => {
     const handler = kind === 'xlsx' ? pageExport?.onExportExcel : pageExport?.onExportPdf;
@@ -179,101 +127,18 @@ export function Layout({
   const userLabel = session?.name || session?.email || 'Admin';
 
   return (
-    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-      {mobileNavOpen && (
-        <div
-          className="mobile-nav-backdrop"
-          aria-hidden="true"
-          onClick={() => setMobileNavOpen(false)}
-        />
-      )}
-
-      <aside
-        className={`sidebar${mobileNavOpen ? ' mobile-open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`}
-        aria-label="Điều hướng chính"
-      >
-        <div className="brand">
-          <div className="brand-badge"><ShieldCheckIcon /></div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="brand-title">MiniRBAC</div>
-            <div className="brand-sub">Quản lý Phân quyền</div>
-          </div>
-          <button
-            type="button"
-            className="sidebar-close"
-            aria-label="Đóng menu"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <CloseIcon />
-          </button>
-        </div>
-
-        <div className="sidebar-filter">
-          <input
-            type="text"
-            value={navQuery}
-            onChange={(e) => setNavQuery(e.target.value)}
-            placeholder="Lọc nhanh danh mục..."
-            aria-label="Lọc nhanh danh mục..."
-          />
-        </div>
-
-        <nav className="sidebar-nav">
-          {filteredGroups.map((group) => {
-            const isOpen = navQuery.trim() !== '' || Boolean(openGroups[group.label]);
-            return (
-              <div className="nav-group" key={group.label}>
-                <button
-                  type="button"
-                  className="nav-group-label nav-group-toggle"
-                  aria-expanded={isOpen}
-                  onClick={() => toggleGroup(group.label)}
-                >
-                  <span>{group.label}</span>
-                  <span className="nav-group-chev" aria-hidden="true">
-                    {isOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                  </span>
-                </button>
-                {isOpen && group.items.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.end}
-                    onClick={() => setMobileNavOpen(false)}
-                    className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-                  >
-                    <span>{item.label}</span>
-                  </NavLink>
-                ))}
-              </div>
-            );
-          })}
-        </nav>
-      </aside>
-
-      <div className="main-col">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="vc-hamburger-btn"
-              aria-label="Mở menu"
-              aria-expanded={mobileNavOpen}
-              onClick={() => setMobileNavOpen((v) => !v)}
-            >
-              <MenuIcon />
-            </button>
-            <button
-              type="button"
-              className="sidebar-toggle-btn"
-              aria-label="Thu gọn / mở thanh bên"
-              title="Thu gọn / mở thanh bên"
-              onClick={() => setSidebarCollapsed((v) => !v)}
-            >
-              {sidebarCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
-            </button>
-            <VinaAppSwitcherButton />
-            <h1 className="topbar-title">{pageTitle}</h1>
+    <div className="vsky-shell">
+      <VinaSkyTopbar
+        brandName="MiniRBAC"
+        brandMark="RB"
+        brandIcon={<ShieldCheckIcon />}
+        onBrandClick={() => navigate('/')}
+        groups={topbarGroups}
+        activePath={pathname}
+        onNavigate={(item) => item?.to && navigate(item.to)}
+        showAppSwitcher={true}
+        rightSlot={(
+          <>
             {orgs?.length > 0 && (
               <select
                 className="select topbar-org-select"
@@ -288,9 +153,6 @@ export function Layout({
                 ))}
               </select>
             )}
-          </div>
-
-          <div className="topbar-actions">
             <VinaNotifBell />
             <VinaLanguageSwitcher />
             <button
@@ -303,14 +165,17 @@ export function Layout({
             </button>
             <button type="button" className="btn btn-sm" onClick={onLogout}>
               <LogOutIcon />
-              <span>Đăng xuất</span>
+              <span className="rb-hide-xs">Đăng xuất</span>
             </button>
-          </div>
-        </header>
+          </>
+        )}
+      />
 
-        <main className="page-content">
+      <main className="vsky-main">
+        <div className="page-subbar no-print">
+          <h1 className="topbar-title">{pageTitle}</h1>
           {(canExcel || canPdf) && (
-            <div className="page-subbar">
+            <div className="page-subbar-actions">
               {canExcel && (
                 <button
                   type="button"
@@ -335,9 +200,9 @@ export function Layout({
               )}
             </div>
           )}
-          {children}
-        </main>
-      </div>
+        </div>
+        {children}
+      </main>
 
       {accountOpen && (
         <ModalBackdrop
