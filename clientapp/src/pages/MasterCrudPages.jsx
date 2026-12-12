@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx, slugifyFileName } from '../api';
 import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
@@ -295,7 +296,14 @@ function formatExportValue(col, row) {
 }
 
 export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
+  const navigate = useNavigate();
   const cfg = MASTER_CONFIGS[type];
+  const hasFullDetailPage = type === 'roles' || type === 'users';
+  const getDetailUrl = (row) => {
+    if (type === 'roles') return `/masters/roles/${encodeURIComponent(row.code)}`;
+    if (type === 'users') return `/masters/users/${encodeURIComponent(row.userKey)}`;
+    return null;
+  };
   const [data, setData] = useState({ items: [], total: 0, page: 1, pageSize: 15, totalPages: 1 });
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -441,7 +449,7 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
         onNotify={onNotify}
       />
 
-      <div className="table-wrap">
+      <div className="table-wrap" data-no-row-detail={hasFullDetailPage ? 'true' : undefined}>
         <table>
           <thead>
             <tr>
@@ -450,24 +458,36 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
             </tr>
           </thead>
           <tbody>
-            {(data.items || []).map((row, idx) => (
-              <tr key={row[cfg.idField] ?? idx}>
-                {cfg.columns.map((c) => (
-                  <td key={c.key} className={c.mono ? 'mono' : ''} style={c.bold ? { fontWeight: 700 } : undefined}>
-                    {formatCellValue(c, row)}
+            {(data.items || []).map((row, idx) => {
+              const detailUrl = getDetailUrl(row);
+              return (
+                <tr
+                  key={row[cfg.idField] ?? idx}
+                  onClick={detailUrl ? () => navigate(detailUrl) : undefined}
+                  style={detailUrl ? { cursor: 'pointer' } : undefined}
+                >
+                  {cfg.columns.map((c) => (
+                    <td key={c.key} className={c.mono ? 'mono' : ''} style={c.bold ? { fontWeight: 700 } : undefined}>
+                      {formatCellValue(c, row)}
+                    </td>
+                  ))}
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {detailUrl && (
+                        <button type="button" className="btn btn-sm btn-outline-teal" onClick={() => navigate(detailUrl)}>
+                          Chi tiết 360°
+                        </button>
+                      )}
+                      <button type="button" className="btn btn-sm" onClick={() => openEdit(row)}>Sửa</button>
+                      {type === 'orgs' && (
+                        <button type="button" className="btn btn-sm btn-outline-teal" onClick={() => rotateOrgKey(row)}>Xoay Key</button>
+                      )}
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteRow(row)}>Xóa</button>
+                    </div>
                   </td>
-                ))}
-                <td>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    <button type="button" className="btn btn-sm" onClick={() => openEdit(row)}>Sửa</button>
-                    {type === 'orgs' && (
-                      <button type="button" className="btn btn-sm btn-outline-teal" onClick={() => rotateOrgKey(row)}>Xoay Key</button>
-                    )}
-                    <button type="button" className="btn btn-sm btn-danger" onClick={() => deleteRow(row)}>Xóa</button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                </tr>
+              );
+            })}
             {(data.items || []).length === 0 && (
               <tr><td colSpan={cfg.columns.length + 1} style={{ textAlign: 'center', color: '#64748b' }}>Không có dữ liệu phù hợp.</td></tr>
             )}

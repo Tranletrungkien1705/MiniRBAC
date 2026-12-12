@@ -596,7 +596,8 @@ app.MapPost("/api/import/userroles", async (List<ImportUserRoleDto> rows, Claims
 
 app.UseVinaCorePlatform();
 
-// React Router BrowserRouter fallback (never shadows /api/*)
+// React Router BrowserRouter fallback (never shadows /api/*; explicitly allow emails with dots under /masters/users/*)
+app.MapFallbackToFile("/masters/users/{**userKey}", "index.html");
 app.MapFallbackToFile("index.html");
 
 app.Run();

@@ -12,6 +12,7 @@ import { MasterCrudPage } from './pages/MasterCrudPages';
 import { MatrixPage } from './pages/MatrixPage';
 import { PolicyEvaluatorPage } from './pages/PolicyEvaluatorPage';
 import { RecertificationPage } from './pages/RecertificationPage';
+import { RecertificationDetailPage, RoleDetailPage, UserDetailPage } from './pages/RbacDetailPages';
 import { SodDetectorPage } from './pages/SodDetectorPage';
 
 const ROUTE_TITLES = {
@@ -190,7 +191,11 @@ function AppInner() {
     return <SsoLoginGate ssoError={ssoError} onLogin={startSsoLogin} />;
   }
 
-  const pageTitle = ROUTE_TITLES[location.pathname] || 'MiniRBAC Governance';
+  const pageTitle = ROUTE_TITLES[location.pathname]
+    || (location.pathname.startsWith('/masters/roles/') ? `Hồ sơ Vai trò ${decodeURIComponent(location.pathname.slice('/masters/roles/'.length))}`
+      : location.pathname.startsWith('/masters/users/') ? `Hồ sơ Nhân sự ${decodeURIComponent(location.pathname.slice('/masters/users/'.length))}`
+        : location.pathname.startsWith('/recertification/') ? 'Chi tiết Chiến dịch Rà soát Định kỳ'
+          : 'MiniRBAC Governance');
 
   return (
     <>
@@ -213,13 +218,16 @@ function AppInner() {
           <Route path="/sod-detector" element={<SodDetectorPage onNotify={notify} />} />
           <Route path="/policy-evaluator" element={<PolicyEvaluatorPage onNotify={notify} />} />
           <Route path="/recertification" element={<RecertificationPage onNotify={notify} />} />
+          <Route path="/recertification/:id" element={<RecertificationDetailPage onNotify={notify} />} />
           <Route path="/reports" element={<BiReportsPage onNotify={notify} />} />
           <Route path="/audit-logs" element={<AuditLogsPage onNotify={notify} />} />
 
           <Route path="/masters/roles" element={<MasterCrudPage type="roles" onNotify={notify} />} />
+          <Route path="/masters/roles/:code" element={<RoleDetailPage onNotify={notify} />} />
           <Route path="/masters/permissions" element={<MasterCrudPage type="permissions" onNotify={notify} />} />
           <Route path="/masters/scopes" element={<MasterCrudPage type="scopes" onNotify={notify} />} />
           <Route path="/masters/users" element={<MasterCrudPage type="users" onNotify={notify} />} />
+          <Route path="/masters/users/:userKey" element={<UserDetailPage onNotify={notify} />} />
           <Route path="/masters/assignments" element={<MasterCrudPage type="assignments" onNotify={notify} />} />
           <Route path="/masters/sod-rules" element={<MasterCrudPage type="sodRules" onNotify={notify} />} />
           <Route path="/masters/abac-policies" element={<MasterCrudPage type="abacPolicies" onNotify={notify} />} />
