@@ -123,7 +123,7 @@ public class PlatformCopilotAndConsentTests
         {
             await using var factory = CreateFactory(dbFile);
 
-            // 1. Guest has 0 tools & 403
+            // 1. Guest has 0 tools & 401 Unauthorized
             using var guest = factory.CreateClient();
             var guestMeta = await guest.GetFromJsonAsync<JsonElement>("/api/v1/copilot/meta");
             Assert.Empty(guestMeta.GetProperty("allowedTools").EnumerateArray());
@@ -131,7 +131,7 @@ public class PlatformCopilotAndConsentTests
             {
                 message = "Quét xung đột phân tách nhiệm vụ SoD toàn hệ thống"
             });
-            Assert.Equal(HttpStatusCode.Forbidden, guestDenied.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, guestDenied.StatusCode);
 
             // 2. Auditor can read SoD & BreakGlass, blocked from creating JIT access request
             using var auditor = factory.CreateClient();

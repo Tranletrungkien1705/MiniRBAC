@@ -41,7 +41,10 @@ builder.Services.AddHostedService<JitExpirationWorker>();
 
 var ssoAuthority = Environment.GetEnvironmentVariable("SSO_AUTHORITY");
 if (string.IsNullOrWhiteSpace(ssoAuthority))
-    throw new InvalidOperationException("Missing required environment variable SSO_AUTHORITY.");
+{
+    if (builder.Environment.IsDevelopment()) ssoAuthority = "http://localhost:5099";
+    else throw new InvalidOperationException("Missing required environment variable SSO_AUTHORITY.");
+}
 var ssoClientSecret = Environment.GetEnvironmentVariable("SSO_CLIENT_SECRET") ?? string.Empty;
 builder.Services.AddHttpClient();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>

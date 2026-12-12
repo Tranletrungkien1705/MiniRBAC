@@ -710,6 +710,9 @@ svg {
 
   .card {
     padding: 12px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   .kpi-grid {
@@ -722,7 +725,34 @@ svg {
   }
 
   .form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .form-field {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .form-field label {
+    white-space: normal;
+    word-break: break-word;
+    max-width: 100%;
+  }
+
+  .form-field .input,
+  .form-field .select,
+  .form-field .textarea {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
   }
 
   .modal-card {
