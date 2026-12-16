@@ -1135,10 +1135,10 @@ export function UserDetailPage({ onNotify }) {
             <div className="form-field">
               <label>Trạng thái (OFFBOARDED tự thu hồi quyền)</label>
               <select className="select" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="ON_LEAVE">ON_LEAVE</option>
-                <option value="SUSPENDED">SUSPENDED</option>
-                <option value="OFFBOARDED">OFFBOARDED</option>
+                <option value="ACTIVE">Đang hoạt động</option>
+                <option value="ON_LEAVE">Đang nghỉ phép</option>
+                <option value="SUSPENDED">Tạm khóa</option>
+                <option value="OFFBOARDED">Đã nghỉ việc</option>
               </select>
             </div>
             <div className="form-field" style={{ justifyContent: 'center' }}>
