@@ -1,6 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { useVinaPageExport } from '../vinacore-ui';
+import {
+  ABAC_EFFECT_VI,
+  ABAC_OUTCOME_VI,
+  DECISION_VI,
+  translateReasonCode,
+  translateSeverity,
+  userOptionLabel
+} from '../utils/rbacLabels';
 
 const PRESET_SCENARIOS = [
   {
@@ -201,46 +209,52 @@ export function PolicyEvaluatorPage({ onNotify }) {
 
           <form onSubmit={evaluate} className="form-grid">
             <div className="form-field">
-              <label>Chủ thể (UserKey)</label>
-              <input
-                className="input"
-                list="eval-users"
+              <label>Nhân sự kiểm tra *</label>
+              <select
+                className="select"
                 required
                 value={form.userKey}
                 onChange={(e) => setForm({ ...form, userKey: e.target.value })}
-              />
-              <datalist id="eval-users">
-                {users.map((u) => <option key={u.userKey} value={u.userKey}>{u.fullName}</option>)}
-              </datalist>
+              >
+                <option value="">-- Chọn nhân sự --</option>
+                {users.map((u) => (
+                  <option key={u.userKey} value={u.userKey}>
+                    {userOptionLabel(u)}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="form-field">
-              <label>Vai trò giả lập What-If (tùy chọn)</label>
+              <label>Vai trò giả lập thêm (tùy chọn)</label>
               <select className="select" value={form.simulatedRoleCode} onChange={(e) => setForm({ ...form, simulatedRoleCode: e.target.value })}>
                 <option value="">Giữ nguyên vai trò hiện tại</option>
-                {roles.map((r) => <option key={r.code} value={r.code}>+{r.code} ({r.name})</option>)}
+                {roles.map((r) => <option key={r.code} value={r.code}>+{r.name || r.code}</option>)}
               </select>
             </div>
 
             <div className="form-field full">
-              <label>Mã quyền cần kiểm tra</label>
-              <input
-                className="input"
-                list="eval-perms"
+              <label>Quyền chức năng cần kiểm tra *</label>
+              <select
+                className="select"
                 required
                 value={form.permissionCode}
                 onChange={(e) => setForm({ ...form, permissionCode: e.target.value })}
-              />
-              <datalist id="eval-perms">
-                {perms.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
-              </datalist>
+              >
+                <option value="">-- Chọn quyền chức năng --</option>
+                {perms.map((p) => (
+                  <option key={p.code} value={p.code}>
+                    {p.name || p.code}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="form-field">
-              <label>Phạm vi tài nguyên (Scope)</label>
+              <label>Phạm vi đơn vị</label>
               <select className="select" value={form.resourceScope} onChange={(e) => setForm({ ...form, resourceScope: e.target.value })}>
-                <option value="">Không chỉ định</option>
-                {scopes.map((s) => <option key={s.unitCode} value={s.unitCode}>{s.unitCode} — {s.unitName}</option>)}
+                <option value="">Không giới hạn đơn vị</option>
+                {scopes.map((s) => <option key={s.unitCode} value={s.unitCode}>{s.unitName || s.unitCode}</option>)}
               </select>
             </div>
 
@@ -304,19 +318,19 @@ export function PolicyEvaluatorPage({ onNotify }) {
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
                   <div style={{ fontSize: 18, fontWeight: 800, color: result.allowed ? '#059669' : '#dc2626' }}>
-                    {result.decision} ({result.reasonCode})
+                    {result.decisionVi || DECISION_VI[result.decision] || result.decision} — {result.reasonVi || translateReasonCode(result.reasonCode)}
                   </div>
-                  {result.dryRun && <span className="badge badge-blue">WHAT-IF DRY RUN</span>}
+                  {result.dryRun && <span className="badge badge-blue">Chạy thử không lưu vết</span>}
                 </div>
                 <div style={{ fontSize: 12.5, marginTop: 4 }}>
-                  <strong>Chủ thể:</strong> {result.userKey} · <strong>Quyền:</strong> <span className="mono">{result.permission}</span>
+                  <strong>Nhân sự:</strong> {users.find((u) => u.userKey === result.userKey)?.fullName || result.userKey} · <strong>Quyền:</strong> {perms.find((p) => p.code === result.permission)?.name || result.permission}
                 </div>
                 <div style={{ fontSize: 12, marginTop: 4 }}>
-                  <strong>Vai trò hiệu lực:</strong> {(result.effectiveRoles || []).join(', ') || 'Không có'}
+                  <strong>Vai trò hiệu lực:</strong> {(result.effectiveRoles || []).map((rc) => roles.find((r) => r.code === rc)?.name || rc).join(', ') || 'Không có'}
                 </div>
-                {result.obligations?.length > 0 && (
+                {(result.obligationsVi?.length > 0 || result.obligations?.length > 0) && (
                   <div style={{ fontSize: 12, marginTop: 4, color: '#b45309' }}>
-                    <strong>Obligations (PII):</strong> {result.obligations.join(', ')}
+                    <strong>Yêu cầu bảo vệ dữ liệu:</strong> {(result.obligationsVi || result.obligations).join(', ')}
                   </div>
                 )}
               </div>
@@ -334,7 +348,7 @@ export function PolicyEvaluatorPage({ onNotify }) {
                   background: '#f8fafc'
                 }}>
                   <span className={`badge ${st.passed ? 'badge-green' : 'badge-red'}`}>
-                    {st.passed ? 'PASS' : 'FAIL'}
+                    {st.passed ? 'Đạt' : 'Chặn'}
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 700, fontSize: 12.5 }}>{st.layer}</div>
@@ -345,11 +359,11 @@ export function PolicyEvaluatorPage({ onNotify }) {
 
               {result.matchedAbacRules?.length > 0 && (
                 <div style={{ marginTop: 12 }}>
-                  <div style={{ fontWeight: 700, marginBottom: 6 }}>Quy tắc ABAC đã đối chiếu ({result.matchedAbacRules.length}):</div>
+                  <div style={{ fontWeight: 700, marginBottom: 6 }}>Quy tắc điều kiện ngữ cảnh đã đối chiếu ({result.matchedAbacRules.length}):</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {result.matchedAbacRules.map((r, i) => (
                       <span key={i} className={`badge ${r.outcome === 'PASSED' ? 'badge-green' : 'badge-red'}`}>
-                        {r.policyCode} [{r.effect}] → {r.outcome}
+                        {r.policyName || r.policyCode} [{ABAC_EFFECT_VI[r.effect] || r.effect}] → {ABAC_OUTCOME_VI[r.outcome] || r.outcome}
                       </span>
                     ))}
                   </div>
@@ -359,11 +373,11 @@ export function PolicyEvaluatorPage({ onNotify }) {
               {result.sodWarnings?.length > 0 && (
                 <div style={{ marginTop: 12 }}>
                   <div style={{ fontWeight: 700, color: '#dc2626', marginBottom: 6 }}>
-                    Cảnh báo Xung đột SoD trên cấu hình này ({result.sodWarnings.length}):
+                    Cảnh báo Xung đột phân tách nhiệm vụ ({result.sodWarnings.length}):
                   </div>
                   {result.sodWarnings.map((w, i) => (
-                    <div key={i} className="badge badge-red" style={{ display: 'block', marginBottom: 4, padding: 6, whiteSpace: 'normal' }}>
-                      [{w.severity}] {w.ruleCode}: {w.leftCode} ⚔ {w.rightCode}
+                    <div key={i} className="badge badge-red" style={{ display: 'block', marginBottom: 4, padding: 8, whiteSpace: 'normal' }}>
+                      [{w.severityVi || translateSeverity(w.severity)}] {w.ruleName || w.ruleCode}: {w.leftName || w.leftCode} xung đột với {w.rightName || w.rightCode}
                     </div>
                   ))}
                 </div>

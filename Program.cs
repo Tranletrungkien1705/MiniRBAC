@@ -34,6 +34,7 @@ builder.Services.AddDbContext<AppDbContext>((sp, o) =>
     if (DbUtil.IsPostgres(conn)) o.UseNpgsql(DbUtil.ToNpgsql(conn));
     else o.UseSqlite(conn);
 });
+builder.Services.AddSingleton<RbacRealtimeHub>();
 builder.Services.AddScoped<ITenantContext, TenantContext>();
 builder.Services.AddScoped<IRbacService, RbacService>();
 builder.Services.AddScoped<IRbacExportService, RbacExportService>();
@@ -229,7 +230,57 @@ app.MapDelete("/api/permissions/{permCode}", async (string permCode, ClaimsPrinc
     return r is null ? Results.NotFound(new { error = "Không tìm thấy quyền." }) : Results.Ok(r);
 }).RequireAuthorization();
 
-app.MapGet("/api/matrix", async (IRbacService svc) => Results.Ok(await svc.MatrixAsync())).RequireAuthorization();
+app.MapGet("/api/matrix", async (IRbacService svc, HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    return Results.Ok(await svc.MatrixAsync());
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/realtime/rbac", async (HttpContext ctx, ITenantContext tc, RbacRealtimeHub hub, CancellationToken ct) =>
+{
+    ctx.Response.Headers.ContentType = "text/event-stream; charset=utf-8";
+    ctx.Response.Headers.CacheControl = "no-cache, no-store";
+    ctx.Response.Headers["X-Accel-Buffering"] = "no";
+
+    var (subId, reader) = hub.Subscribe();
+    try
+    {
+        await ctx.Response.WriteAsync($"event: ready\ndata: {{\"orgId\":\"{tc.OrgId}\",\"atUtc\":\"{DateTime.UtcNow:O}\"}}\n\n", ct);
+        await ctx.Response.Body.FlushAsync(ct);
+
+        while (!ct.IsCancellationRequested)
+        {
+            using var hbCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            hbCts.CancelAfter(TimeSpan.FromSeconds(20));
+            try
+            {
+                if (await reader.WaitToReadAsync(hbCts.Token))
+                {
+                    while (reader.TryRead(out var evt))
+                    {
+                        if (evt.OrgId != Guid.Empty && evt.OrgId != tc.OrgId) continue;
+                        var json = RbacRealtimeHub.SerializePayload(evt);
+                        await ctx.Response.WriteAsync($"event: rbac\ndata: {json}\n\n", ct);
+                    }
+                    await ctx.Response.Body.FlushAsync(ct);
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                await ctx.Response.WriteAsync(": ping\n\n", ct);
+                await ctx.Response.Body.FlushAsync(ct);
+            }
+        }
+    }
+    catch (OperationCanceledException)
+    {
+        // Client disconnected cleanly
+    }
+    finally
+    {
+        hub.Unsubscribe(subId);
+    }
+}).RequireAuthorization();
 
 app.MapPost("/api/roles/{roleCode}/grant", async (string roleCode, GrantDto d, ClaimsPrincipal u, IRbacService svc) =>
 {

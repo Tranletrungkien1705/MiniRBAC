@@ -1,9 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
 import { useVinaPageExport } from '../vinacore-ui';
+import {
+  subscribeRbacRealtime,
+  translateBreakGlassStatus,
+  translatePostReview,
+  translateSeverity,
+  userOptionLabel
+} from '../utils/rbacLabels';
 
 const STATUS_BADGE = {
   REQUESTED: 'badge-blue',
@@ -57,7 +64,30 @@ export function BreakGlassPage({ onNotify }) {
 
   useEffect(() => {
     load();
+    return subscribeRbacRealtime((evt) => {
+      if (!evt?.type || evt.type.startsWith('break_glass') || evt.type === 'broadcast') {
+        load();
+      }
+    });
   }, [load]);
+
+  const roleNameMap = useMemo(() => {
+    const m = {};
+    for (const r of roles) m[r.code] = r.name || r.code;
+    return m;
+  }, [roles]);
+
+  const userNameMap = useMemo(() => {
+    const m = {};
+    for (const u of users) m[u.userKey] = u.fullName || u.userKey;
+    return m;
+  }, [users]);
+
+  const scopeNameMap = useMemo(() => {
+    const m = {};
+    for (const s of scopes) m[s.unitCode] = s.unitName || s.unitCode;
+    return m;
+  }, [scopes]);
 
   useEffect(() => {
     Promise.all([
@@ -162,11 +192,12 @@ export function BreakGlassPage({ onNotify }) {
     onExportExcel: () => exportTableXlsx(
       'Hồ sơ Nâng quyền Khẩn cấp Break-Glass (Time-Boxed & Hậu kiểm)',
       'BreakGlass',
-      ['Mã phiên', 'Ticket ITSM', 'Nhân sự', 'Vai trò', 'Scope', 'Thời lượng', 'L1 duyệt', 'L2 duyệt', 'Trạng thái', 'Hậu kiểm', 'Lý do'],
+      ['Mã phiên', 'Ticket ITSM', 'Nhân sự', 'Vai trò', 'Đơn vị', 'Thời lượng', 'L1 duyệt', 'L2 duyệt', 'Trạng thái', 'Hậu kiểm', 'Lý do'],
       (data.items || []).map((bg) => [
-        bg.sessionNo, bg.incidentTicketNo, bg.userKey, bg.roleCode, bg.scopeUnitCode || 'ALL',
+        bg.sessionNo, bg.incidentTicketNo, userNameMap[bg.userKey] || bg.userKey, roleNameMap[bg.roleCode] || bg.roleCode,
+        bg.scopeUnitCode ? (scopeNameMap[bg.scopeUnitCode] || bg.scopeUnitCode) : 'Toàn hệ thống',
         `${bg.durationMinutes} phút`, bg.firstApprover || 'Chờ duyệt', bg.secondApprover || 'Chờ duyệt',
-        bg.status, bg.postReviewStatus || 'Chưa hậu kiểm', bg.reason || ''
+        translateBreakGlassStatus(bg.status), translatePostReview(bg.postReviewStatus), bg.reason || ''
       ]),
       'nang-quyen-khan-cap-break-glass',
       `Đang khẩn cấp: ${sum.activeEmergency || 0} · Chờ hậu kiểm: ${sum.postReviewPending || 0} · Tổng: ${sum.total || 0}`
@@ -174,10 +205,11 @@ export function BreakGlassPage({ onNotify }) {
     onExportPdf: () => exportTablePdf(
       'HỒ SƠ NÂNG QUYỀN KHẨN CẤP BREAK-GLASS (ISO 27001 A.8.2)',
       `Đang khẩn cấp: ${sum.activeEmergency || 0} | Chờ hậu kiểm: ${sum.postReviewPending || 0} | Tổng: ${sum.total || 0}`,
-      ['Mã phiên', 'Ticket', 'Nhân sự', 'Vai trò / Scope', 'Thời lượng', 'L1 / L2', 'Trạng thái', 'Hậu kiểm'],
+      ['Mã phiên', 'Ticket', 'Nhân sự', 'Vai trò / Đơn vị', 'Thời lượng', 'L1 / L2', 'Trạng thái', 'Hậu kiểm'],
       (data.items || []).map((bg) => [
-        bg.sessionNo, bg.incidentTicketNo, bg.userKey, `${bg.roleCode} (${bg.scopeUnitCode || 'ALL'})`,
-        `${bg.durationMinutes}p`, `${bg.firstApprover || '—'} / ${bg.secondApprover || '—'}`, bg.status, bg.postReviewStatus || 'Chưa'
+        bg.sessionNo, bg.incidentTicketNo, userNameMap[bg.userKey] || bg.userKey,
+        `${roleNameMap[bg.roleCode] || bg.roleCode} (${bg.scopeUnitCode ? (scopeNameMap[bg.scopeUnitCode] || bg.scopeUnitCode) : 'Toàn hệ thống'})`,
+        `${bg.durationMinutes}p`, `${bg.firstApprover || '—'} / ${bg.secondApprover || '—'}`, translateBreakGlassStatus(bg.status), translatePostReview(bg.postReviewStatus)
       ]),
       true,
       'nang-quyen-khan-cap-break-glass'
@@ -235,12 +267,12 @@ export function BreakGlassPage({ onNotify }) {
           extraFilters={(
             <select className="select" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="">Tất cả trạng thái</option>
-              <option value="REQUESTED">REQUESTED (Chờ L1)</option>
-              <option value="PENDING_L2">PENDING_L2 (Chờ L2)</option>
-              <option value="ACTIVE_EMERGENCY">ACTIVE_EMERGENCY</option>
-              <option value="POST_REVIEW_PENDING">POST_REVIEW_PENDING</option>
-              <option value="AUDITED_CLOSED">AUDITED_CLOSED</option>
-              <option value="VIOLATION_FLAGGED">VIOLATION_FLAGGED</option>
+              <option value="REQUESTED">Chờ duyệt Cấp 1</option>
+              <option value="PENDING_L2">Chờ đồng duyệt Cấp 2</option>
+              <option value="ACTIVE_EMERGENCY">Đang kích hoạt khẩn cấp</option>
+              <option value="POST_REVIEW_PENDING">Chờ hậu kiểm bắt buộc</option>
+              <option value="AUDITED_CLOSED">Đã hậu kiểm &amp; Đóng</option>
+              <option value="VIOLATION_FLAGGED">Phát hiện vi phạm hậu kiểm</option>
             </select>
           )}
         />
@@ -271,12 +303,15 @@ export function BreakGlassPage({ onNotify }) {
                     <span className="badge badge-slate">{bg.incidentTicketNo}</span>
                   </td>
                   <td style={{ minWidth: 200 }}>
-                    <div className="mono" style={{ fontWeight: 700 }}>{bg.userKey}</div>
+                    <div style={{ fontWeight: 700 }}>{userNameMap[bg.userKey] || bg.userKey}</div>
+                    <div style={{ fontSize: 11.5, color: '#64748b' }}>{bg.userKey}</div>
                     <div style={{ fontSize: 11.5, color: '#475569' }}>{bg.reason}</div>
                   </td>
                   <td>
-                    <span className="badge badge-red">{bg.roleCode}</span>{' '}
-                    <span className="mono" style={{ fontSize: 11 }}>{bg.scopeUnitCode || 'ALL'}</span>
+                    <span className="badge badge-red">{roleNameMap[bg.roleCode] || bg.roleCode}</span>{' '}
+                    <span style={{ fontSize: 11.5, color: '#475569' }}>
+                      {bg.scopeUnitCode ? (scopeNameMap[bg.scopeUnitCode] || bg.scopeUnitCode) : 'Toàn hệ thống'}
+                    </span>
                   </td>
                   <td className="mono" style={{ fontSize: 11.5 }}>
                     <div>{bg.durationMinutes} phút</div>
@@ -285,19 +320,19 @@ export function BreakGlassPage({ onNotify }) {
                     </div>
                   </td>
                   <td style={{ fontSize: 11.5 }}>
-                    <div><strong>L1:</strong> {bg.firstApprover || 'Chờ duyệt'}</div>
-                    <div><strong>L2:</strong> {bg.secondApprover || 'Chờ duyệt'}</div>
+                    <div><strong>Cấp 1:</strong> {bg.firstApprover ? (userNameMap[bg.firstApprover] || bg.firstApprover) : 'Chờ duyệt'}</div>
+                    <div><strong>Cấp 2:</strong> {bg.secondApprover ? (userNameMap[bg.secondApprover] || bg.secondApprover) : 'Chờ duyệt'}</div>
                   </td>
                   <td>
-                    <span className={`badge ${STATUS_BADGE[bg.status] || 'badge-slate'}`}>{bg.status}</span>
+                    <span className={`badge ${STATUS_BADGE[bg.status] || 'badge-slate'}`}>{translateBreakGlassStatus(bg.status)}</span>
                   </td>
                   <td style={{ fontSize: 11.5 }}>
                     {bg.postReviewStatus ? (
                       <>
                         <span className={`badge ${bg.postReviewStatus === 'PASSED' ? 'badge-green' : 'badge-red'}`}>
-                          {bg.postReviewStatus}
+                          {translatePostReview(bg.postReviewStatus)}
                         </span>
-                        <div style={{ color: '#475569', marginTop: 2 }}>{bg.postReviewBy}</div>
+                        <div style={{ color: '#475569', marginTop: 2 }}>{userNameMap[bg.postReviewBy] || bg.postReviewBy}</div>
                       </>
                     ) : (
                       <span style={{ color: '#64748b' }}>Chưa hậu kiểm</span>
@@ -364,22 +399,25 @@ export function BreakGlassPage({ onNotify }) {
             <h3 style={{ marginTop: 0 }}>Mở Yêu cầu Nâng quyền Khẩn cấp (Break-Glass)</h3>
             <form onSubmit={createSession} className="form-grid">
               <div className="form-field">
-                <label>Nhân sự nhận quyền (UserKey) *</label>
-                <input
-                  className="input"
-                  list="bg-users-dl"
+                <label>Nhân sự nhận quyền *</label>
+                <select
+                  className="select"
                   required
                   value={form.userKey}
                   onChange={(e) => setForm({ ...form, userKey: e.target.value })}
-                />
-                <datalist id="bg-users-dl">
-                  {users.map((u) => <option key={u.userKey} value={u.userKey}>{u.fullName}</option>)}
-                </datalist>
+                >
+                  <option value="">-- Chọn nhân sự nhận quyền --</option>
+                  {users.map((u) => (
+                    <option key={u.userKey} value={u.userKey}>
+                      {userOptionLabel(u)}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="form-field">
                 <label>Vai trò đặc quyền *</label>
                 <select className="select" required value={form.roleCode} onChange={(e) => setForm({ ...form, roleCode: e.target.value })}>
-                  {roles.map((r) => <option key={r.code} value={r.code}>{r.code} — {r.name} ({r.riskLevel})</option>)}
+                  {roles.map((r) => <option key={r.code} value={r.code}>{r.name || r.code} ({translateSeverity(r.riskLevel)})</option>)}
                 </select>
               </div>
               <div className="form-field">
@@ -444,13 +482,21 @@ export function BreakGlassPage({ onNotify }) {
             <form onSubmit={submitL2} className="form-grid">
               <div className="form-field full">
                 <label>Người Đồng phê duyệt Cấp 2 (Khác L1 và Người nhận quyền) *</label>
-                <input
-                  className="input"
+                <select
+                  className="select"
                   required
                   value={coApprover}
                   onChange={(e) => setCoApprover(e.target.value)}
-                  placeholder="hanh.vu@vinacore.vn"
-                />
+                >
+                  <option value="">-- Chọn người đồng phê duyệt Cấp 2 --</option>
+                  {users
+                    .filter((u) => u.userKey !== l2Target.firstApprover && u.userKey !== l2Target.userKey)
+                    .map((u) => (
+                      <option key={u.userKey} value={u.userKey}>
+                        {userOptionLabel(u)}
+                      </option>
+                    ))}
+                </select>
               </div>
               <div className="form-field full">
                 <label>Ghi chú kích hoạt khẩn cấp</label>

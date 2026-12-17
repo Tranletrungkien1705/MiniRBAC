@@ -1,7 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { DataToolbar } from '../components/DataToolbar';
 import { useVinaPageExport } from '../vinacore-ui';
+import {
+  notifyRbacChanged,
+  subscribeRbacRealtime,
+  translateModule,
+  translatePiiClass
+} from '../utils/rbacLabels';
 
 export function MatrixPage({ onNotify }) {
   const [matrix, setMatrix] = useState({ roles: [], permissions: [], grants: [] });
@@ -10,17 +16,26 @@ export function MatrixPage({ onNotify }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const [busyKey, setBusyKey] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async (silent = false) => {
     try {
-      const res = await apiFetch('/api/matrix');
+      const res = await apiFetch(`/api/matrix?_t=${Date.now()}`, { cache: 'no-store' });
       setMatrix(res);
+      setLastSyncedAt(res?.updatedAtUtc || new Date().toISOString());
     } catch (err) {
-      onNotify?.(err.message, true);
+      if (!silent) onNotify?.(err.message, true);
     }
-  };
+  }, [onNotify]);
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    return subscribeRbacRealtime((evt) => {
+      if (!evt?.type || evt.type.startsWith('matrix') || evt.type.startsWith('role') || evt.type.startsWith('permission') || evt.type === 'broadcast' || evt.type === 'window') {
+        load(true);
+      }
+    });
+  }, [load]);
 
   const grantSet = useMemo(() => {
     const s = new Set();
@@ -50,10 +65,10 @@ export function MatrixPage({ onNotify }) {
     title: 'Ma trận Phân quyền RBAC',
     onExportExcel: () => {
       const roles = matrix.roles || [];
-      const headers = ['Mã quyền', 'Mô tả', 'Phân hệ', 'PII', ...roles.map((r) => r.code)];
+      const headers = ['Quyền chức năng', 'Phân hệ', 'Phân loại dữ liệu', ...roles.map((r) => r.name || r.code)];
       const rows = filteredPerms.map((p) => [
-        p.code, p.name, p.module || 'General', p.dataClassification || 'INTERNAL',
-        ...roles.map((r) => (grantSet.has(`${r.code}::${p.code}`) ? 'ALLOW' : '—'))
+        p.name || p.code, translateModule(p.module), translatePiiClass(p.dataClassification),
+        ...roles.map((r) => (grantSet.has(`${r.code}::${p.code}`) ? 'Đã cấp' : 'Chưa cấp'))
       ]);
       return exportTableXlsx(
         'Ma trận Phân quyền RBAC (Vai trò × Quyền chức năng)',
@@ -66,14 +81,14 @@ export function MatrixPage({ onNotify }) {
     },
     onExportPdf: () => {
       const roles = matrix.roles || [];
-      const headers = ['Mã quyền', 'Phân hệ', 'PII', ...roles.map((r) => r.code)];
+      const headers = ['Quyền chức năng', 'Phân hệ', 'Phân loại dữ liệu', ...roles.map((r) => r.name || r.code)];
       const rows = filteredPerms.map((p) => [
-        p.code, p.module || 'General', p.dataClassification || 'INTERNAL',
-        ...roles.map((r) => (grantSet.has(`${r.code}::${p.code}`) ? 'ALLOW' : '—'))
+        p.name || p.code, translateModule(p.module), translatePiiClass(p.dataClassification),
+        ...roles.map((r) => (grantSet.has(`${r.code}::${p.code}`) ? 'Đã cấp' : '—'))
       ]);
       return exportTablePdf(
         'MA TRẬN PHÂN QUYỀN RBAC (VAI TRÒ × QUYỀN)',
-        `Tổng ${filteredPerms.length} quyền × ${roles.length} vai trò${moduleFilter ? ` · Phân hệ: ${moduleFilter}` : ''}`,
+        `Tổng ${filteredPerms.length} quyền × ${roles.length} vai trò${moduleFilter ? ` · Phân hệ: ${translateModule(moduleFilter)}` : ''}`,
         headers,
         rows,
         true,
@@ -82,18 +97,42 @@ export function MatrixPage({ onNotify }) {
     }
   }, [matrix, filteredPerms, grantSet, moduleFilter]);
 
+  const roleNameMap = useMemo(() => {
+    const map = {};
+    for (const r of matrix.roles || []) map[r.code] = r.name || r.code;
+    return map;
+  }, [matrix.roles]);
+
+  const permNameMap = useMemo(() => {
+    const map = {};
+    for (const p of matrix.permissions || []) map[p.code] = p.name || p.code;
+    return map;
+  }, [matrix.permissions]);
+
   const toggleGrant = async (roleCode, permCode) => {
     const key = `${roleCode}::${permCode}`;
     const has = grantSet.has(key);
+    const prevGrants = matrix.grants || [];
+    const nextGrants = has
+      ? prevGrants.filter((g) => !(g.roleCode === roleCode && g.permissionCode === permCode))
+      : [...prevGrants, { roleCode, permissionCode: permCode }];
+
+    // Optimistic state flip so clicking any position reacts immediately
+    setMatrix((m) => ({ ...m, grants: nextGrants }));
     setBusyKey(key);
     try {
       await apiFetch(`/api/roles/${encodeURIComponent(roleCode)}/${has ? 'revoke' : 'grant'}`, {
         method: 'POST',
         body: JSON.stringify({ permissionCode: permCode })
       });
-      onNotify?.(has ? `Đã thu hồi ${permCode} khỏi ${roleCode}` : `Đã cấp ${permCode} cho ${roleCode}`);
-      await load();
+      const rLabel = roleNameMap[roleCode] || roleCode;
+      const pLabel = permNameMap[permCode] || permCode;
+      onNotify?.(has ? `Đã thu hồi quyền "${pLabel}" khỏi "${rLabel}"` : `Đã cấp quyền "${pLabel}" cho "${rLabel}"`);
+      notifyRbacChanged({ type: 'matrix.changed', roleCode, permissionCode: permCode, granted: !has });
+      setLastSyncedAt(new Date().toISOString());
+      load(true);
     } catch (err) {
+      setMatrix((m) => ({ ...m, grants: prevGrants }));
       onNotify?.(err.message, true);
     } finally {
       setBusyKey('');
@@ -103,13 +142,20 @@ export function MatrixPage({ onNotify }) {
   return (
     <div className="card">
       <div className="card-header">
-        <h2 className="card-title">Ma trận Phân quyền RBAC (Vai trò × Quyền chức năng)</h2>
+        <div>
+          <h2 className="card-title">Ma trận Phân quyền RBAC (Vai trò × Quyền chức năng)</h2>
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+            Đồng bộ thời gian thực · Nhấn trực tiếp vào từng ô để cấp hoặc thu hồi quyền
+            {lastSyncedAt ? ` · Cập nhật lúc ${new Date(lastSyncedAt).toLocaleTimeString('vi-VN')}` : ''}
+          </div>
+        </div>
+        <button type="button" className="btn btn-sm" onClick={() => load()}>Làm mới</button>
       </div>
 
       <DataToolbar
         searchValue={q}
         onSearchChange={(val) => { setQ(val); setPage(1); }}
-        searchPlaceholder="Lọc mã quyền hoặc mô tả..."
+        searchPlaceholder="Tìm tên hoặc mô tả quyền..."
         page={safePage}
         totalPages={totalPages}
         total={filteredPerms.length}
@@ -124,7 +170,7 @@ export function MatrixPage({ onNotify }) {
             onChange={(e) => { setModuleFilter(e.target.value); setPage(1); }}
           >
             <option value="">Tất cả phân hệ</option>
-            {modules.map((m) => <option key={m} value={m}>{m}</option>)}
+            {modules.map((m) => <option key={m} value={m}>{translateModule(m)}</option>)}
           </select>
         )}
       />
@@ -133,22 +179,24 @@ export function MatrixPage({ onNotify }) {
         <table>
           <thead>
             <tr>
-              <th>Mã quyền</th>
-              <th>Mô tả</th>
+              <th>Quyền chức năng</th>
               <th>Phân hệ</th>
-              <th>PII</th>
+              <th>Phân loại dữ liệu</th>
               {(matrix.roles || []).map((r) => (
-                <th key={r.code} style={{ textAlign: 'center' }}>{r.code}</th>
+                <th key={r.code} style={{ textAlign: 'center', minWidth: 118 }} title={r.code}>
+                  {r.name || r.code}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {pageRows.map((p) => (
               <tr key={p.code}>
-                <td className="mono" style={{ fontWeight: 700 }}>{p.code}</td>
-                <td>{p.name}</td>
-                <td><span className="badge badge-blue">{p.module || 'General'}</span></td>
-                <td><span className="badge badge-slate">{p.dataClassification || 'INTERNAL'}</span></td>
+                <td style={{ minWidth: 220 }}>
+                  <div style={{ fontWeight: 700, color: '#0f172a' }}>{p.name || p.code}</div>
+                </td>
+                <td><span className="badge badge-blue">{translateModule(p.module)}</span></td>
+                <td><span className="badge badge-slate">{translatePiiClass(p.dataClassification)}</span></td>
                 {(matrix.roles || []).map((r) => {
                   const key = `${r.code}::${p.code}`;
                   const has = grantSet.has(key);
@@ -158,10 +206,11 @@ export function MatrixPage({ onNotify }) {
                         type="button"
                         disabled={busyKey === key}
                         className={`btn btn-sm ${has ? 'btn-primary' : ''}`}
+                        style={{ opacity: busyKey === key ? 0.72 : 1 }}
                         onClick={() => toggleGrant(r.code, p.code)}
-                        title={has ? 'Click để thu hồi' : 'Click để cấp quyền'}
+                        title={has ? `Thu hồi "${p.name || p.code}" khỏi "${r.name || r.code}"` : `Cấp "${p.name || p.code}" cho "${r.name || r.code}"`}
                       >
-                        {has ? 'ALLOW' : '—'}
+                        {has ? 'Đã cấp' : 'Chưa cấp'}
                       </button>
                     </td>
                   );

@@ -2,6 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx, slugifyFileName } from '../api';
 import { useVinaPageExport } from '../vinacore-ui';
+import {
+  translateEnforcement,
+  translateJitStatus,
+  translateModule,
+  translatePiiClass,
+  translateSeverity,
+  translateSodSummaryEntry
+} from '../utils/rbacLabels';
 
 const STATUS_BADGE = {
   Requested: 'badge-blue',
@@ -290,13 +298,31 @@ export function AccessRequestDetailPage({ onNotify }) {
     });
   }, [grantedPermissions, permModule, permQuery]);
 
+  const rolesMap = useMemo(() => {
+    const m = {};
+    for (const r of allRoles || []) m[String(r.code || '').toUpperCase()] = r;
+    return m;
+  }, [allRoles]);
+
+  const permsMap = useMemo(() => {
+    const m = {};
+    for (const p of matrix.permissions || []) m[String(p.code || '').toUpperCase()] = p;
+    return m;
+  }, [matrix.permissions]);
+
+  const rulesMap = useMemo(() => {
+    const m = {};
+    for (const r of sodRules || []) m[String(r.ruleCode || '').toUpperCase()] = r;
+    return m;
+  }, [sodRules]);
+
   const parsedSodEntries = useMemo(() => {
     if (!request?.sodConflictSummary) return [];
     return String(request.sodConflictSummary)
       .split(';')
-      .map((s) => s.trim())
+      .map((s) => translateSodSummaryEntry(s.trim(), { rulesMap, permsMap, rolesMap }))
       .filter(Boolean);
-  }, [request?.sodConflictSummary]);
+  }, [request?.sodConflictSummary, rulesMap, permsMap, rolesMap]);
 
   const relatedSodRules = useMemo(() => {
     if (!roleCodeUpper) return [];
@@ -442,16 +468,16 @@ export function AccessRequestDetailPage({ onNotify }) {
                 Hồ sơ Yêu cầu {request.requestNo}
               </h1>
               <span className={`badge ${STATUS_BADGE[request.status] || 'badge-slate'}`}>
-                {request.status}
+                {translateJitStatus(request.status)}
               </span>
-              <span className="badge badge-blue mono">{request.roleCode}</span>
-              <span className="badge badge-slate mono">Scope: {request.scopeUnitCode || 'ALL'}</span>
+              <span className="badge badge-blue">{roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode}</span>
+              <span className="badge badge-slate">Phạm vi: {scopeUnit?.unitName || request.scopeUnitCode || 'Toàn hệ thống'}</span>
               {request.sodConflictSummary ? (
                 <span className={`badge ${request.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>
-                  Cảnh báo SoD ({request.sodSeverity || 'WARN'})
+                  Cảnh báo SoD ({translateSeverity(request.sodSeverity || 'WARN')})
                 </span>
               ) : (
-                <span className="badge badge-green">Sạch SoD</span>
+                <span className="badge badge-green">Sạch xung đột SoD</span>
               )}
             </div>
             <div style={{ fontSize: 12.5, color: '#475569', marginTop: 4 }}>
@@ -579,7 +605,7 @@ export function AccessRequestDetailPage({ onNotify }) {
               {parsedSodEntries.length > 0 ? `${parsedSodEntries.length} xung đột` : '0 xung đột'}
             </div>
             <div className="kpi-sub">
-              {request.sodSeverity ? `Mức cao nhất: ${request.sodSeverity}` : 'Không phát hiện vi phạm phân tách nhiệm vụ'}
+              {request.sodSeverity ? `Mức cao nhất: ${translateSeverity(request.sodSeverity)}` : 'Không phát hiện vi phạm phân tách nhiệm vụ'}
             </div>
           </div>
 
@@ -589,7 +615,7 @@ export function AccessRequestDetailPage({ onNotify }) {
               {fmtMoney(roleDetail?.maxApprovalAmountVnd)}
             </div>
             <div className="kpi-sub">
-              Mức rủi ro vai trò: {roleDetail?.riskLevel || 'MEDIUM'} · JIT tối đa {roleDetail?.maxJitHours ?? 72}h
+              Mức rủi ro vai trò: {translateSeverity(roleDetail?.riskLevel || 'MEDIUM')} · Thời hạn tối đa {roleDetail?.maxJitHours ?? 72}h
             </div>
           </div>
         </div>
@@ -826,9 +852,9 @@ export function AccessRequestDetailPage({ onNotify }) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Kết quả Kiểm tra Xung đột Phân tách Nhiệm vụ (SoD Conflict Check)</h2>
+            <h2 className="card-title">Kết quả Kiểm tra Xung đột Phân tách Nhiệm vụ</h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Đối chiếu tự động quyền hiện tại của <span className="mono">{request.targetUserKey}</span> với vai trò yêu cầu <span className="mono">{request.roleCode}</span>
+              Đối chiếu tự động quyền hiện tại của <strong>{targetUser?.fullName || request.targetUserKey}</strong> với vai trò yêu cầu <strong>{roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode}</strong>
             </div>
           </div>
           <span className={`badge ${parsedSodEntries.length > 0 ? (request.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber') : 'badge-green'}`}>
@@ -850,44 +876,51 @@ export function AccessRequestDetailPage({ onNotify }) {
                   color: '#0f172a'
                 }}
               >
-                <span className="mono" style={{ fontWeight: 700 }}>{entry}</span>
+                <span style={{ fontWeight: 700 }}>{entry}</span>
               </div>
             ))}
           </div>
         ) : (
           <div style={{ padding: '10px 12px', borderRadius: 8, background: '#ecfdf5', border: '1px solid #86efac', color: '#065f46', fontSize: 12.5, marginBottom: 14 }}>
-            Tại thời điểm lập phiếu, vai trò <strong className="mono">{request.roleCode}</strong> không tạo xung đột SoD với các quyền hiện có của <strong className="mono">{request.targetUserKey}</strong>.
+            Tại thời điểm lập phiếu, vai trò <strong>{roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode}</strong> không tạo xung đột với các quyền hiện có của <strong>{targetUser?.fullName || request.targetUserKey}</strong>.
           </div>
         )}
 
         <div className="grid-2">
           <div>
             <h3 className="card-title" style={{ marginBottom: 8, fontSize: 13.5 }}>
-              Vi phạm SoD hiện hữu của nhân sự ({sodViolations.length})
+              Vi phạm phân tách nhiệm vụ hiện hữu ({sodViolations.length})
             </h3>
             <div className="table-wrap" data-no-row-detail="true">
               <table>
                 <thead>
                   <tr>
-                    <th>Mã quy tắc</th>
-                    <th>Cặp xung đột</th>
+                    <th>Quy tắc kiểm soát</th>
+                    <th>Cặp quyền/vai trò xung đột</th>
                     <th>Mức độ</th>
-                    <th>Chế độ</th>
+                    <th>Biện pháp áp dụng</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sodViolations.map((v, idx) => (
-                    <tr key={idx}>
-                      <td className="mono" style={{ fontWeight: 700 }}>{v.ruleCode}</td>
-                      <td className="mono">{v.leftCode} ⚔ {v.rightCode}</td>
-                      <td><span className={`badge ${riskBadgeClass(v.severity)}`}>{v.severity}</span></td>
-                      <td><span className="badge badge-amber">{v.enforcementMode || 'WARN'}</span></td>
-                    </tr>
-                  ))}
+                  {sodViolations.map((v, idx) => {
+                    const leftLabel = v.leftName || permsMap[String(v.leftCode || '').toUpperCase()]?.name || rolesMap[String(v.leftCode || '').toUpperCase()]?.name || v.leftCode;
+                    const rightLabel = v.rightName || permsMap[String(v.rightCode || '').toUpperCase()]?.name || rolesMap[String(v.rightCode || '').toUpperCase()]?.name || v.rightCode;
+                    return (
+                      <tr key={idx}>
+                        <td>
+                          <div style={{ fontWeight: 700 }}>{v.ruleName || v.ruleCode}</div>
+                          {v.mitigationNote ? <div style={{ fontSize: 11.5, color: '#64748b' }}>{v.mitigationNote}</div> : null}
+                        </td>
+                        <td>{leftLabel} <strong>xung đột với</strong> {rightLabel}</td>
+                        <td><span className={`badge ${riskBadgeClass(v.severity)}`}>{v.severityVi || translateSeverity(v.severity)}</span></td>
+                        <td><span className="badge badge-amber">{v.enforcementVi || translateEnforcement(v.enforcementMode || 'WARN')}</span></td>
+                      </tr>
+                    );
+                  })}
                   {sodViolations.length === 0 && (
                     <tr>
                       <td colSpan={4} style={{ textAlign: 'center', color: '#00703c', padding: 14 }}>
-                        Không ghi nhận vi phạm SoD hiện hữu trên tài khoản này.
+                        Không ghi nhận vi phạm phân tách nhiệm vụ hiện hữu trên tài khoản này.
                       </td>
                     </tr>
                   )}
@@ -898,27 +931,35 @@ export function AccessRequestDetailPage({ onNotify }) {
 
           <div>
             <h3 className="card-title" style={{ marginBottom: 8, fontSize: 13.5 }}>
-              Quy tắc SoD liên quan tới vai trò {request.roleCode} ({relatedSodRules.length})
+              Quy tắc liên quan tới vai trò {roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode} ({relatedSodRules.length})
             </h3>
             <div className="table-wrap" data-no-row-detail="true">
               <table>
                 <thead>
                   <tr>
-                    <th>Mã SoD</th>
+                    <th>Tên quy tắc</th>
                     <th>Cặp xung đột</th>
                     <th>Mức độ</th>
-                    <th>Chuẩn</th>
+                    <th>Chuẩn áp dụng</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {relatedSodRules.map((r) => (
-                    <tr key={r.ruleCode}>
-                      <td className="mono" style={{ fontWeight: 700 }}>{r.ruleCode}</td>
-                      <td className="mono">{r.leftCode} ⚔ {r.rightCode}</td>
-                      <td><span className={`badge ${riskBadgeClass(r.severity)}`}>{r.severity}</span></td>
-                      <td>{r.complianceRef || '—'}</td>
-                    </tr>
-                  ))}
+                  {relatedSodRules.map((r) => {
+                    const leftLabel = r.conflictType === 'ROLE_PAIR'
+                      ? (rolesMap[String(r.leftCode || '').toUpperCase()]?.name || r.leftCode)
+                      : (permsMap[String(r.leftCode || '').toUpperCase()]?.name || r.leftCode);
+                    const rightLabel = r.conflictType === 'ROLE_PAIR'
+                      ? (rolesMap[String(r.rightCode || '').toUpperCase()]?.name || r.rightCode)
+                      : (permsMap[String(r.rightCode || '').toUpperCase()]?.name || r.rightCode);
+                    return (
+                      <tr key={r.ruleCode}>
+                        <td style={{ fontWeight: 700 }}>{r.ruleName || r.ruleCode}</td>
+                        <td>{leftLabel} <strong>xung đột với</strong> {rightLabel}</td>
+                        <td><span className={`badge ${riskBadgeClass(r.severity)}`}>{translateSeverity(r.severity)}</span></td>
+                        <td>{r.complianceRef || '—'}</td>
+                      </tr>
+                    );
+                  })}
                   {relatedSodRules.length === 0 && (
                     <tr>
                       <td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>
@@ -995,11 +1036,11 @@ export function AccessRequestDetailPage({ onNotify }) {
                   <tr key={p.code}>
                     <td className="mono" style={{ fontWeight: 700 }}>{p.code}</td>
                     <td>{p.name}</td>
-                    <td><span className="badge badge-blue">{p.module || 'General'}</span></td>
+                    <td><span className="badge badge-blue">{translateModule(p.module)}</span></td>
                     <td className="mono">{p.actionVerb || 'VIEW'}</td>
                     <td>
                       <span className={`badge ${riskBadgeClass(p.dataClassification)}`}>
-                        {p.dataClassification || 'INTERNAL'}
+                        {translatePiiClass(p.dataClassification)}
                       </span>
                     </td>
                     <td className="mono">{p.riskScore ?? 0}</td>

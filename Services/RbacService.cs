@@ -206,9 +206,63 @@ public interface IRbacService
     Task<object> GetBiReportSummaryAsync();
 }
 
-public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacService
+public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacRealtimeHub? realtime = null) : IRbacService
 {
     private Guid Org => tenant.OrgId;
+
+    private void PublishRealtime(string evt, object? data = null) => realtime?.Publish(evt, Org, data);
+
+    private static string SeverityToVi(string? severity) => (severity ?? "").Trim().ToUpperInvariant() switch
+    {
+        "CRITICAL" => "Nghiêm trọng",
+        "HIGH" => "Cao",
+        "MEDIUM" => "Trung bình",
+        "LOW" => "Thấp",
+        _ => severity ?? "Cảnh báo"
+    };
+
+    private static string EnforcementToVi(string? mode) => (mode ?? "").Trim().ToUpperInvariant() switch
+    {
+        "HARD_BLOCK" => "Chặn tuyệt đối",
+        "REQUIRE_MITIGATION" => "Cần kiểm soát bù đắp",
+        "WARN" => "Cảnh báo",
+        "AUDIT_ONLY" => "Chỉ ghi nhật ký",
+        _ => mode ?? "Cảnh báo"
+    };
+
+    private static string ReasonCodeToVi(string? code)
+    {
+        var raw = (code ?? "").Trim();
+        var head = raw.Split(':')[0].ToUpperInvariant();
+        return head switch
+        {
+            "ALLOW" => "Hợp lệ — được cấp phép thực thi",
+            "RBAC_GRANTED" => "Được cấp quyền trực tiếp trong ma trận RBAC",
+            "TENANT_INACTIVE" => "Tổ chức đang tạm ngưng hoạt động",
+            "SUBJECT_INACTIVE" => "Tài khoản nhân sự đã ngừng hoạt động hoặc bị đình chỉ",
+            "EXPLICIT_DENY" => $"Bị chặn bởi chính sách từ chối tuyệt đối ({raw})",
+            "RBAC_NOT_GRANTED" => "Vai trò hiện tại chưa được cấp quyền này (Zero-Trust mặc định chặn)",
+            "OUT_OF_SCOPE" => "Ngoài phạm vi đơn vị / chi nhánh được phân công",
+            "ABAC_SELF_APPROVE" => "Vi phạm quy tắc chống tự phê duyệt giao dịch do chính mình lập",
+            "ABAC_MFA_REQUIRED" => "Chưa xác thực 2 lớp (MFA)",
+            "ABAC_OFF_HOURS" => "Thực hiện ngoài khung giờ làm việc cho phép",
+            "ABAC_AMOUNT_LIMIT" => "Số tiền vượt hạn mức phê duyệt của chính sách",
+            "ABAC_IP_RESTRICTED" => "Địa chỉ IP nằm ngoài dải mạng tin cậy",
+            _ => string.IsNullOrWhiteSpace(raw) ? "Không xác định" : raw
+        };
+    }
+
+    private static string AbacOutcomeToVi(string? outcome) => (outcome ?? "").Trim().ToUpperInvariant() switch
+    {
+        "PASSED" => "Đạt điều kiện",
+        "DENIED" => "Từ chối tuyệt đối",
+        "FAILED_SELF_APPROVE" => "Chặn tự phê duyệt",
+        "FAILED_MFA" => "Thiếu xác thực MFA",
+        "FAILED_OFF_HOURS" => "Ngoài khung giờ cho phép",
+        "FAILED_AMOUNT_LIMIT" => "Vượt hạn mức giao dịch",
+        "FAILED_IP" => "IP ngoài dải tin cậy",
+        _ => outcome ?? "—"
+    };
 
     private static int NormalizePageSize(int pageSize) => pageSize is 15 or 25 or 50 ? pageSize : 15;
     private static int NormalizePage(int page) => Math.Max(1, page);
@@ -449,6 +503,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             db.RolePermissions.Add(new RolePermission { OrgId = Org, RoleCode = roleCode, PermissionCode = permCode });
             AddAudit("GRANT", actor, $"{roleCode} → {permCode}", "Cấp quyền cho vai trò", true);
             await db.SaveChangesAsync();
+            PublishRealtime("matrix.changed", new { roleCode, permissionCode = permCode, granted = true });
         }
         return new { roleCode, permissionCode = permCode, granted = true };
     }
@@ -462,6 +517,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         db.RolePermissions.Remove(rp);
         AddAudit("REVOKE", actor, $"{roleCode} ✕ {permCode}", "Thu hồi quyền khỏi vai trò", false);
         await db.SaveChangesAsync();
+        PublishRealtime("matrix.changed", new { roleCode, permissionCode = permCode, granted = false });
         return new { roleCode, permissionCode = permCode, granted = false };
     }
 
@@ -477,6 +533,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         db.UserRoles.Remove(ur);
         AddAudit("UNASSIGN", actor, $"{userKey} ✕ {roleCode}", "Gỡ vai trò khỏi người dùng", false);
         await db.SaveChangesAsync();
+        PublishRealtime("assignment.changed", new { userKey, roleCode, assigned = false });
         return new { userKey, roleCode, assigned = false };
     }
 
@@ -536,7 +593,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             .Select(x => new { x.Code, x.Name, x.Module, x.DataClassification, x.RiskScore }).ToListAsync();
         var grants = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org)
             .Select(x => new { x.RoleCode, x.PermissionCode }).ToListAsync();
-        return new { roles, permissions, grants };
+        return new { roles, permissions, grants, updatedAtUtc = DateTime.UtcNow };
     }
 
     public async Task<object> DashboardAsync()
@@ -1006,6 +1063,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         AddAudit("ASSIGN", actor, $"{userKey} → {roleCode}", $"Scope={existing.ScopeUnitCode ?? "ALL"} {(dto.DurationHours.HasValue ? $"JIT {dto.DurationHours}h" : "Permanent")}", true);
         await db.SaveChangesAsync();
+        PublishRealtime("assignment.changed", new { userKey, roleCode, assigned = true });
 
         var sodConflicts = await CheckUserSodConflictsInternalAsync(userKey);
         return new { userKey, roleCode, scopeUnitCode = existing.ScopeUnitCode, validToUtc = existing.ValidToUtc, assigned = true, sodConflicts };
@@ -1251,11 +1309,19 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             permission = permCode,
             allowed,
             decision = allowed ? "ALLOW" : "DENY",
+            decisionVi = allowed ? "Cho phép thực thi" : "Từ chối truy cập",
             reasonCode,
+            reasonVi = ReasonCodeToVi(reasonCode),
             roles = roleArray,
             effectiveRoles = effArray,
             obligations,
-            matchedAbacRules = matchedAbacRules ?? new List<object>(),
+            obligationsVi = obligations.Select(o => o switch
+            {
+                "MASK_PII_FIELDS" => "Che mờ dữ liệu nhạy cảm (PII)",
+                "LOG_ACCESS_REASON" => "Ghi nhận lý do truy cập vào nhật ký kiểm toán",
+                _ => o
+            }).ToArray(),
+            matchedAbacRules = (matchedAbacRules ?? new List<object>()),
             sodWarnings,
             steps
         };
@@ -1397,7 +1463,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         string RightCode,
         string[] UserRoles,
         string ComplianceRef,
-        string? MitigationNote);
+        string? MitigationNote,
+        string? LeftName = null,
+        string? RightName = null,
+        string? SeverityVi = null,
+        string? EnforcementVi = null);
 
     private async Task<List<SodViolationDto>> CheckUserSodConflictsInternalAsync(string userKey, string? candidateRoleCode = null)
     {
@@ -1411,6 +1481,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             .Select(x => x.PermissionCode).Distinct().ToListAsync();
         var permSet = rolePerms.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var roleNames = await db.Roles.AsNoTracking().Where(r => r.OrgId == Org)
+            .ToDictionaryAsync(r => r.Code, r => r.Name, StringComparer.OrdinalIgnoreCase);
+        var permNames = await db.Permissions.AsNoTracking().Where(p => p.OrgId == Org)
+            .ToDictionaryAsync(p => p.Code, p => p.Name, StringComparer.OrdinalIgnoreCase);
+
         var rules = await db.SodConflictRules.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
         var profile = await db.IdentityUsers.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == userKey);
         var results = new List<SodViolationDto>();
@@ -1422,6 +1497,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 : permSet.Contains(rule.LeftCode) && permSet.Contains(rule.RightCode);
             if (violated)
             {
+                var leftName = rule.ConflictType == "ROLE_PAIR"
+                    ? (roleNames.TryGetValue(rule.LeftCode, out var lrn) ? lrn : rule.LeftCode)
+                    : (permNames.TryGetValue(rule.LeftCode, out var lpn) ? lpn : rule.LeftCode);
+                var rightName = rule.ConflictType == "ROLE_PAIR"
+                    ? (roleNames.TryGetValue(rule.RightCode, out var rrn) ? rrn : rule.RightCode)
+                    : (permNames.TryGetValue(rule.RightCode, out var rpn) ? rpn : rule.RightCode);
                 results.Add(new SodViolationDto(
                     userKey,
                     profile?.FullName ?? userKey,
@@ -1433,7 +1514,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                     rule.RightCode,
                     directRoles.OrderBy(r => r).ToArray(),
                     rule.ComplianceRef,
-                    rule.MitigationNote));
+                    rule.MitigationNote,
+                    leftName,
+                    rightName,
+                    SeverityToVi(rule.Severity),
+                    EnforcementToVi(rule.EnforcementMode)));
             }
         }
         return results;
@@ -1448,6 +1533,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             .ToList();
         var roles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
         var roleParentMap = roles.ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
+        var roleNames = roles.ToDictionary(r => r.Code, r => r.Name, StringComparer.OrdinalIgnoreCase);
+        var permNames = await db.Permissions.AsNoTracking().Where(p => p.OrgId == Org)
+            .ToDictionaryAsync(p => p.Code, p => p.Name, StringComparer.OrdinalIgnoreCase);
         var rolePerms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var permsByRole = rolePerms.GroupBy(rp => rp.RoleCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Select(x => x.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
@@ -1483,6 +1571,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                     : effPerms.Contains(rule.LeftCode) && effPerms.Contains(rule.RightCode);
                 if (hit)
                 {
+                    var leftName = rule.ConflictType == "ROLE_PAIR"
+                        ? (roleNames.TryGetValue(rule.LeftCode, out var lrn) ? lrn : rule.LeftCode)
+                        : (permNames.TryGetValue(rule.LeftCode, out var lpn) ? lpn : rule.LeftCode);
+                    var rightName = rule.ConflictType == "ROLE_PAIR"
+                        ? (roleNames.TryGetValue(rule.RightCode, out var rrn) ? rrn : rule.RightCode)
+                        : (permNames.TryGetValue(rule.RightCode, out var rpn) ? rpn : rule.RightCode);
                     violations.Add(new SodViolationDto(
                         g.Key,
                         prof?.FullName ?? g.Key,
@@ -1494,7 +1588,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                         rule.RightCode,
                         direct,
                         rule.ComplianceRef,
-                        rule.MitigationNote));
+                        rule.MitigationNote,
+                        leftName,
+                        rightName,
+                        SeverityToVi(rule.Severity),
+                        EnforcementToVi(rule.EnforcementMode)));
                 }
             }
         }
@@ -1560,7 +1658,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         var conflicts = await CheckUserSodConflictsInternalAsync(targetUser, roleCode);
         var sodSummary = conflicts.Count == 0
             ? null
-            : string.Join("; ", conflicts.Select(c => $"[{c.Severity}] {c.RuleCode}: {c.LeftCode} ⚔ {c.RightCode}"));
+            : string.Join("; ", conflicts.Select(c => $"[{c.SeverityVi ?? SeverityToVi(c.Severity)}] {c.RuleName}: {c.LeftName ?? c.LeftCode} xung đột với {c.RightName ?? c.RightCode}"));
         var maxSev = conflicts.Any(c => c.Severity == "CRITICAL") ? "CRITICAL"
             : conflicts.Any(c => c.Severity == "HIGH") ? "HIGH"
             : conflicts.Count > 0 ? "MEDIUM" : null;
@@ -1585,6 +1683,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         db.AccessRequests.Add(req);
         AddAudit("JIT.REQUESTED", requester, $"{req.RequestNo} ({targetUser} → {roleCode})", $"{req.DurationHours}h JIT: {req.BusinessReason}", true);
         await db.SaveChangesAsync();
+        PublishRealtime("access_request.changed", new { req.RequestNo, status = req.Status });
         return new { request = req, sodConflicts = conflicts };
     }
 
@@ -1678,6 +1777,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         }
 
         await db.SaveChangesAsync();
+        PublishRealtime("access_request.changed", new { req.Id, req.RequestNo, status = req.Status });
         return req;
     }
 
@@ -2156,6 +2256,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         db.BreakGlassSessions.Add(session);
         AddAudit("BREAK_GLASS.REQUESTED", requester, $"{session.SessionNo} ({userKey} → {roleCode})", $"Ticket {session.IncidentTicketNo}, {mins}p: {session.Reason}", true);
         await db.SaveChangesAsync();
+        PublishRealtime("break_glass.changed", new { session.SessionNo, status = session.Status });
         return session;
     }
 
@@ -2173,6 +2274,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         bg.Status = "PENDING_L2";
         AddAudit("BREAK_GLASS.APPROVED_L1", actor, bg.SessionNo, dto?.Comment ?? "Phê duyệt Cấp 1 — chờ Đồng phê duyệt Cấp 2", true);
         await db.SaveChangesAsync();
+        PublishRealtime("break_glass.changed", new { bg.SessionNo, status = bg.Status });
         return bg;
     }
 
@@ -2219,6 +2321,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         AddAudit("BREAK_GLASS.ACTIVATED", actor, $"{bg.SessionNo} ({bg.UserKey} → {bg.RoleCode})",
             $"Kích hoạt Break-Glass {bg.DurationMinutes}p (hết hạn {bg.ExpiresAtUtc:yyyy-MM-dd HH:mm} UTC). L1={bg.FirstApprover}, L2={secondApprover}", true);
         await db.SaveChangesAsync();
+        PublishRealtime("break_glass.changed", new { bg.SessionNo, status = bg.Status });
         return bg;
     }
 
@@ -2246,6 +2349,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         }
         AddAudit("BREAK_GLASS.REVOKED", actor, bg.SessionNo, reason ?? "Thu hồi quyền khẩn cấp sớm", false);
         await db.SaveChangesAsync();
+        PublishRealtime("break_glass.changed", new { bg.SessionNo, status = bg.Status });
         return bg;
     }
 
@@ -2270,6 +2374,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         AddAudit("BREAK_GLASS.POST_REVIEWED", actor, bg.SessionNo, $"Hậu kiểm: {st} — {bg.PostReviewNotes}", st == "PASSED");
         await db.SaveChangesAsync();
+        PublishRealtime("break_glass.changed", new { bg.SessionNo, status = bg.Status });
         return bg;
     }
 

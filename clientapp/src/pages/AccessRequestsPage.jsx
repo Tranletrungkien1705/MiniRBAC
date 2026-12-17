@@ -1,9 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
 import { ModalBackdrop } from '../components/BackdropOverlay';
 import { DataToolbar } from '../components/DataToolbar';
 import { useVinaPageExport } from '../vinacore-ui';
+import {
+  subscribeRbacRealtime,
+  translateJitStatus,
+  translateSeverity,
+  translateSodSummaryEntry,
+  userOptionLabel
+} from '../utils/rbacLabels';
 
 const STATUS_BADGE = {
   Requested: 'badge-blue',
@@ -50,19 +57,43 @@ export function AccessRequestsPage({ onNotify }) {
 
   useEffect(() => {
     load();
+    return subscribeRbacRealtime((evt) => {
+      if (!evt?.type || evt.type.startsWith('access_request') || evt.type === 'broadcast') {
+        load();
+      }
+    });
   }, [q, statusFilter, page, pageSize]);
+
+  const roleNameMap = useMemo(() => {
+    const m = {};
+    for (const r of roles) m[r.code] = r.name || r.code;
+    return m;
+  }, [roles]);
+
+  const scopeNameMap = useMemo(() => {
+    const m = {};
+    for (const s of scopes) m[s.unitCode] = s.unitName || s.unitCode;
+    return m;
+  }, [scopes]);
+
+  const userNameMap = useMemo(() => {
+    const m = {};
+    for (const u of users) m[u.userKey] = u.fullName || u.userKey;
+    return m;
+  }, [users]);
 
   useVinaPageExport({
     title: 'Yêu cầu Truy cập & Cấp quyền JIT',
     onExportExcel: () => exportTableXlsx(
       'Danh sách Yêu cầu Truy cập & Cấp quyền Tạm thời (JIT)',
       'YeuCauJIT',
-      ['Mã phiếu', 'Người nhận quyền', 'Vai trò', 'Phạm vi', 'Thời hạn JIT', 'Cảnh báo SoD', 'Trạng thái', 'Hết hạn UTC', 'Lý do'],
+      ['Mã phiếu', 'Người nhận quyền', 'Vai trò', 'Đơn vị', 'Thời hạn', 'Cảnh báo SoD', 'Trạng thái', 'Hết hạn', 'Lý do'],
       (data.items || []).map((rq) => [
-        rq.requestNo, rq.targetUserKey, rq.roleCode, rq.scopeUnitCode || 'ALL',
+        rq.requestNo, userNameMap[rq.targetUserKey] || rq.targetUserKey, roleNameMap[rq.roleCode] || rq.roleCode,
+        rq.scopeUnitCode ? (scopeNameMap[rq.scopeUnitCode] || rq.scopeUnitCode) : 'Toàn hệ thống',
         rq.durationHours ? `${rq.durationHours} giờ` : 'Vĩnh viễn',
-        rq.sodConflictSummary ? `${rq.sodSeverity}: ${rq.sodConflictSummary}` : 'Sạch SoD',
-        rq.status, rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—', rq.businessReason || ''
+        rq.sodConflictSummary ? `${translateSeverity(rq.sodSeverity)}: ${translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap: roleNameMap })}` : 'Sạch xung đột',
+        translateJitStatus(rq.status), rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—', rq.businessReason || ''
       ]),
       'yeu-cau-truy-cap-jit',
       `Tổng ${data.total || 0} phiếu yêu cầu`
@@ -70,12 +101,13 @@ export function AccessRequestsPage({ onNotify }) {
     onExportPdf: () => exportTablePdf(
       'DANH SÁCH YÊU CẦU TRUY CẬP & CẤP QUYỀN TẠM THỜI (JIT)',
       `Trang ${data.page}/${data.totalPages} · Tổng ${data.total} phiếu`,
-      ['Mã phiếu', 'Người nhận quyền', 'Vai trò / Scope', 'Thời hạn', 'Cảnh báo SoD', 'Trạng thái', 'Lý do'],
+      ['Mã phiếu', 'Người nhận quyền', 'Vai trò / Đơn vị', 'Thời hạn', 'Cảnh báo SoD', 'Trạng thái', 'Lý do'],
       (data.items || []).map((rq) => [
-        rq.requestNo, rq.targetUserKey, `${rq.roleCode} (${rq.scopeUnitCode || 'ALL'})`,
+        rq.requestNo, userNameMap[rq.targetUserKey] || rq.targetUserKey,
+        `${roleNameMap[rq.roleCode] || rq.roleCode} (${rq.scopeUnitCode ? (scopeNameMap[rq.scopeUnitCode] || rq.scopeUnitCode) : 'Toàn hệ thống'})`,
         rq.durationHours ? `${rq.durationHours}h` : 'Vĩnh viễn',
-        rq.sodConflictSummary ? `${rq.sodSeverity}: ${rq.sodConflictSummary}` : 'Sạch SoD',
-        rq.status, rq.businessReason || ''
+        rq.sodConflictSummary ? `${translateSeverity(rq.sodSeverity)}: ${translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap: roleNameMap })}` : 'Sạch xung đột',
+        translateJitStatus(rq.status), rq.businessReason || ''
       ]),
       true,
       'yeu-cau-truy-cap-jit'
@@ -141,7 +173,7 @@ export function AccessRequestsPage({ onNotify }) {
         <div>
           <h2 className="card-title">Yêu cầu Truy cập & Cấp quyền Tạm thời (JIT Workflow)</h2>
           <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
-            Luồng trạng thái: Requested → ManagerApproved → SecurityApproved → Provisioned (có hạn JIT) → AutoRevoked / Rejected
+            Quy trình duyệt 3 bước: Khởi tạo → Quản lý duyệt → Bảo mật thẩm định → Cấp phát tạm thời → Tự động thu hồi khi hết hạn
           </div>
         </div>
       </div>
@@ -166,12 +198,12 @@ export function AccessRequestsPage({ onNotify }) {
             onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
           >
             <option value="">Tất cả trạng thái</option>
-            <option value="Requested">Requested</option>
-            <option value="ManagerApproved">ManagerApproved</option>
-            <option value="SecurityApproved">SecurityApproved</option>
-            <option value="Provisioned">Provisioned</option>
-            <option value="AutoRevoked">AutoRevoked</option>
-            <option value="Rejected">Rejected</option>
+            <option value="Requested">Chờ Quản lý duyệt</option>
+            <option value="ManagerApproved">Quản lý đã duyệt · Chờ Bảo mật</option>
+            <option value="SecurityApproved">Bảo mật đã duyệt · Chờ cấp phát</option>
+            <option value="Provisioned">Đang hiệu lực</option>
+            <option value="AutoRevoked">Đã tự thu hồi / Hết hạn</option>
+            <option value="Rejected">Đã từ chối</option>
           </select>
         )}
       />
@@ -199,21 +231,24 @@ export function AccessRequestsPage({ onNotify }) {
               >
                 <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>{rq.requestNo}</td>
                 <td>
-                  <div>{rq.targetUserKey}</div>
+                  <div style={{ fontWeight: 700 }}>{userNameMap[rq.targetUserKey] || rq.targetUserKey}</div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>{rq.targetUserKey}</div>
                   <div style={{ fontSize: 11, color: '#64748b' }}>Lý do: {rq.businessReason}</div>
                 </td>
                 <td>
-                  <span className="badge badge-blue">{rq.roleCode}</span>{' '}
-                  <span className="mono" style={{ fontSize: 11 }}>{rq.scopeUnitCode || 'ALL'}</span>
+                  <span className="badge badge-blue">{roleNameMap[rq.roleCode] || rq.roleCode}</span>{' '}
+                  <span style={{ fontSize: 11.5, color: '#475569' }}>
+                    {rq.scopeUnitCode ? (scopeNameMap[rq.scopeUnitCode] || rq.scopeUnitCode) : 'Toàn hệ thống'}
+                  </span>
                 </td>
                 <td>{rq.durationHours ? `${rq.durationHours} giờ` : 'Vĩnh viễn'}</td>
                 <td>
                   {rq.sodConflictSummary
-                    ? <span className={`badge ${rq.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>{rq.sodSeverity}: {rq.sodConflictSummary}</span>
-                    : <span className="badge badge-green">Sạch SoD</span>}
+                    ? <span className={`badge ${rq.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>{translateSeverity(rq.sodSeverity)}: {translateSodSummaryEntry(rq.sodConflictSummary)}</span>
+                    : <span className="badge badge-green">Sạch xung đột</span>}
                 </td>
                 <td>
-                  <span className={`badge ${STATUS_BADGE[rq.status] || 'badge-slate'}`}>{rq.status}</span>
+                  <span className={`badge ${STATUS_BADGE[rq.status] || 'badge-slate'}`}>{translateJitStatus(rq.status)}</span>
                 </td>
                 <td className="mono" style={{ fontSize: 11 }}>
                   {rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—'}
@@ -269,31 +304,33 @@ export function AccessRequestsPage({ onNotify }) {
             <h3 style={{ marginTop: 0 }}>Tạo Phiếu Yêu cầu Truy cập JIT</h3>
             <form onSubmit={submitNew} className="form-grid">
               <div className="form-field">
-                <label>Người nhận quyền (UserKey)</label>
-                <input
-                  className="input"
-                  list="jit-users-dl"
+                <label>Nhân sự nhận quyền *</label>
+                <select
+                  className="select"
                   required
                   value={form.targetUserKey}
                   onChange={(e) => setForm({ ...form, targetUserKey: e.target.value })}
-                  placeholder="vd: khanh.bui@vinacore.vn"
-                />
-                <datalist id="jit-users-dl">
-                  {users.map((u) => <option key={u.userKey} value={u.userKey}>{u.fullName}</option>)}
-                </datalist>
-              </div>
-              <div className="form-field">
-                <label>Vai trò yêu cầu</label>
-                <select className="select" required value={form.roleCode} onChange={(e) => setForm({ ...form, roleCode: e.target.value })}>
-                  <option value="">-- Chọn vai trò --</option>
-                  {roles.map((r) => <option key={r.code} value={r.code}>{r.code} — {r.name}</option>)}
+                >
+                  <option value="">-- Chọn nhân sự nhận quyền --</option>
+                  {users.map((u) => (
+                    <option key={u.userKey} value={u.userKey}>
+                      {userOptionLabel(u)}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="form-field">
-                <label>Phạm vi đơn vị (Scope)</label>
+                <label>Vai trò yêu cầu *</label>
+                <select className="select" required value={form.roleCode} onChange={(e) => setForm({ ...form, roleCode: e.target.value })}>
+                  <option value="">-- Chọn vai trò --</option>
+                  {roles.map((r) => <option key={r.code} value={r.code}>{r.name || r.code}</option>)}
+                </select>
+              </div>
+              <div className="form-field">
+                <label>Phạm vi đơn vị</label>
                 <select className="select" value={form.scopeUnitCode} onChange={(e) => setForm({ ...form, scopeUnitCode: e.target.value })}>
-                  <option value="">Toàn tập đoàn (ALL)</option>
-                  {scopes.map((s) => <option key={s.unitCode} value={s.unitCode}>{s.unitCode} — {s.unitName}</option>)}
+                  <option value="">Toàn tập đoàn</option>
+                  {scopes.map((s) => <option key={s.unitCode} value={s.unitCode}>{s.unitName || s.unitCode}</option>)}
                 </select>
               </div>
               <div className="form-field">

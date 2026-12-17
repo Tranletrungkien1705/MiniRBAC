@@ -2,6 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx, slugifyFileName } from '../api';
 import { useVinaPageExport } from '../vinacore-ui';
+import {
+  translateBreakGlassStatus,
+  translatePiiClass,
+  translatePostReview,
+  translateSeverity,
+  userOptionLabel
+} from '../utils/rbacLabels';
 
 const STATUS_BADGE = {
   REQUESTED: 'badge-blue',
@@ -483,11 +490,11 @@ export function BreakGlassDetailPage({ onNotify }) {
                 Hồ sơ Khẩn cấp {session.sessionNo}
               </h1>
               <span className={`badge ${STATUS_BADGE[session.status] || 'badge-slate'}`}>
-                {session.status}
+                {translateBreakGlassStatus(session.status)}
               </span>
               <span className="badge badge-slate mono">Ticket: {session.incidentTicketNo}</span>
-              <span className="badge badge-red mono">{session.roleCode}</span>
-              <span className="badge badge-blue mono">Scope: {session.scopeUnitCode || 'ALL'}</span>
+              <span className="badge badge-red">{roleDetail?.name || session.roleCode}</span>
+              <span className="badge badge-blue">Phạm vi: {scopeUnit?.unitName || session.scopeUnitCode || 'Toàn hệ thống'}</span>
             </div>
             <div style={{ fontSize: 12.5, color: '#475569', marginTop: 4 }}>
               {STATUS_DESC[session.status] || session.status} · Khởi tạo lúc {fmtDate(session.createdAtUtc)}
@@ -731,7 +738,7 @@ export function BreakGlassDetailPage({ onNotify }) {
                             : `${session.durationMinutes} phút (chưa kích hoạt)`}
                 </div>
               </div>
-              <span className={`badge ${STATUS_BADGE[session.status] || 'badge-slate'}`}>{session.status}</span>
+              <span className={`badge ${STATUS_BADGE[session.status] || 'badge-slate'}`}>{translateBreakGlassStatus(session.status)}</span>
             </div>
 
             {isEmergencyLive && (
@@ -791,22 +798,22 @@ export function BreakGlassDetailPage({ onNotify }) {
           {session.status === 'PENDING_L2' && (
             <form onSubmit={handleApproveL2} style={{ display: 'grid', gap: 10 }}>
               <div className="form-field">
-                <label>Người Đồng phê duyệt Cấp 2 (Khác L1: {session.firstApprover} và Khác {session.userKey}) *</label>
-                <input
-                  className="input"
-                  list="bg-detail-l2-users"
+                <label>Người Đồng phê duyệt Cấp 2 (Khác L1 và Người nhận quyền) *</label>
+                <select
+                  className="select"
                   required
                   value={coApprover}
                   onChange={(e) => setCoApprover(e.target.value)}
-                  placeholder="hanh.vu@vinacore.vn"
-                />
-                <datalist id="bg-detail-l2-users">
+                >
+                  <option value="">-- Chọn người đồng phê duyệt Cấp 2 --</option>
                   {directoryUsers
                     .filter((u) => u.userKey !== session.firstApprover && u.userKey !== session.userKey)
                     .map((u) => (
-                      <option key={u.userKey} value={u.userKey}>{u.fullName}</option>
+                      <option key={u.userKey} value={u.userKey}>
+                        {userOptionLabel(u)}
+                      </option>
                     ))}
-                </datalist>
+                </select>
               </div>
               <div className="form-field">
                 <label>Ghi chú kích hoạt phiên khẩn cấp</label>
@@ -918,7 +925,7 @@ export function BreakGlassDetailPage({ onNotify }) {
               Danh mục Đặc quyền được Nâng cấp ({elevatedPermissions.length} quyền hiệu lực của {session.roleCode})
             </h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Vai trò: <strong>{roleDetail?.name || session.roleCode}</strong> ({roleDetail?.riskLevel || 'HIGH'})
+              Vai trò: <strong>{roleDetail?.name || session.roleCode}</strong> ({translateSeverity(roleDetail?.riskLevel || 'HIGH')})
               {ancestorCodes.length > 0 ? ` · Bao gồm quyền kế thừa từ: ${ancestorCodes.join(' → ')}` : ' · Vai trò độc lập'}
             </div>
           </div>
@@ -976,7 +983,7 @@ export function BreakGlassDetailPage({ onNotify }) {
                     <td className="mono">{p.actionVerb || 'VIEW'}</td>
                     <td>
                       <span className={`badge ${riskBadgeClass(p.dataClassification)}`}>
-                        {p.dataClassification || 'INTERNAL'}
+                        {translatePiiClass(p.dataClassification)}
                       </span>
                     </td>
                     <td className="mono">{p.riskScore ?? 0}</td>
