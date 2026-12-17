@@ -842,7 +842,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             query = query.Where(x => x.UnitCode.ToLower().Contains(term) || x.UnitName.ToLower().Contains(term));
         }
         var total = await query.CountAsync();
-        var items = await query.OrderBy(x => x.MaterializedPath).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var items = await query.AsNoTracking().OrderBy(x => x.MaterializedPath).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), items };
     }
 
@@ -904,7 +904,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             query = query.Where(x => x.UserKey.ToLower().Contains(term) || x.FullName.ToLower().Contains(term) || x.EmployeeCode.ToLower().Contains(term));
         }
         var total = await query.CountAsync();
-        var pageItems = await query.OrderBy(x => x.UserKey).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var pageItems = await query.AsNoTracking().OrderBy(x => x.UserKey).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
 
         var userKeys = pageItems.Select(x => x.UserKey).ToList();
         var urRows = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && userKeys.Contains(x.UserKey) && x.Status == "ACTIVE").ToListAsync();
@@ -1004,7 +1004,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         }
 
         var total = await query.CountAsync();
-        var items = await query.OrderBy(x => x.UserKey).ThenBy(x => x.RoleCode).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var items = await query.AsNoTracking().OrderBy(x => x.UserKey).ThenBy(x => x.RoleCode).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), items };
     }
 
@@ -1103,7 +1103,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
 
     public async Task<object> VerifyAuditChainAsync()
     {
-        var logs = await db.AuditLogs.Where(x => x.OrgId == Org).OrderBy(x => x.Id).ToListAsync();
+        var logs = await db.AuditLogs.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Id).ToListAsync();
         long? brokenAtId = null;
         int checkedWithHash = 0;
         string? expectedPrev = null;
@@ -1117,7 +1117,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
                 brokenAtId = l.Id;
                 break;
             }
-            var recomputed = SecurityUtil.ComputeAuditEntryHash(l.PrevHash, l.OrgId, l.Action, l.Actor, l.Target, l.Detail, l.Allowed, l.CreatedAt);
+            var createdUtc = l.CreatedAt.Kind == DateTimeKind.Local
+                ? l.CreatedAt.ToUniversalTime()
+                : DateTime.SpecifyKind(l.CreatedAt, DateTimeKind.Utc);
+            var recomputed = SecurityUtil.ComputeAuditEntryHash(l.PrevHash, l.OrgId, l.Action, l.Actor, l.Target, l.Detail, l.Allowed, createdUtc);
             if (!string.Equals(recomputed, l.EntryHash, StringComparison.OrdinalIgnoreCase))
             {
                 brokenAtId = l.Id;
@@ -1348,7 +1351,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             query = query.Where(x => x.PolicyCode.ToLower().Contains(term) || x.PolicyName.ToLower().Contains(term) || x.TargetPermissionPattern.ToLower().Contains(term));
         }
         var total = await query.CountAsync();
-        var items = await query.OrderBy(x => x.Priority).ThenBy(x => x.PolicyCode).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var items = await query.AsNoTracking().OrderBy(x => x.Priority).ThenBy(x => x.PolicyCode).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), items };
     }
 
@@ -1411,7 +1414,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             query = query.Where(x => x.RuleCode.ToLower().Contains(term) || x.RuleName.ToLower().Contains(term) || x.LeftCode.ToLower().Contains(term) || x.RightCode.ToLower().Contains(term));
         }
         var total = await query.CountAsync();
-        var items = await query.OrderBy(x => x.RuleCode).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var items = await query.AsNoTracking().OrderBy(x => x.RuleCode).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), items };
     }
 
@@ -1641,7 +1644,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         }
 
         var total = await query.CountAsync();
-        var items = await query.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var items = await query.AsNoTracking().OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), items };
     }
 
@@ -2022,7 +2025,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         }
 
         var total = await query.CountAsync();
-        var raw = await query.OrderBy(o => o.CreatedAt).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var raw = await query.AsNoTracking().OrderBy(o => o.CreatedAt).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
         var items = raw.Select(o => new
         {
             o.Id,
@@ -2205,7 +2208,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         }
 
         var total = await query.CountAsync();
-        var items = await query.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+        var items = await query.AsNoTracking().OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
 
         var allOrg = await db.BreakGlassSessions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var summary = new

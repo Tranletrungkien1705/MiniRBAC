@@ -53,7 +53,9 @@ export async function downloadBinary(url, fallbackName, options = {}) {
     try {
       const j = await res.json();
       if (j?.error) msg = j.error;
-    } catch {}
+    } catch (parseErr) {
+      console.warn('[MiniRBAC] Phản hồi lỗi không phải JSON:', parseErr?.message || parseErr);
+    }
     throw new Error(msg);
   }
   const blob = await res.blob();

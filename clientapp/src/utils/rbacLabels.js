@@ -337,8 +337,8 @@ export function subscribeRbacRealtime(onEvent) {
         if (!closed) onEvent(ev?.data || { type: 'broadcast' });
       };
     }
-  } catch {
-    // ignore unsupported BroadcastChannel
+  } catch (err) {
+    console.debug('[MiniRBAC] BroadcastChannel subscribe unavailable:', err?.message || err);
   }
 
   try {
@@ -353,8 +353,8 @@ export function subscribeRbacRealtime(onEvent) {
         }
       });
     }
-  } catch {
-    // non-fatal fallback if SSE unavailable
+  } catch (err) {
+    console.warn('[MiniRBAC] SSE realtime stream unavailable:', err?.message || err);
   }
 
   const onWindowEvt = (ev) => {
@@ -364,8 +364,8 @@ export function subscribeRbacRealtime(onEvent) {
 
   return () => {
     closed = true;
-    try { bc?.close(); } catch {}
-    try { es?.close(); } catch {}
+    try { bc?.close(); } catch (err) { console.debug('[MiniRBAC] BroadcastChannel close error:', err?.message || err); }
+    try { es?.close(); } catch (err) { console.debug('[MiniRBAC] EventSource close error:', err?.message || err); }
     window.removeEventListener('vinacore:rbac-updated', onWindowEvt);
   };
 }
@@ -378,8 +378,12 @@ export function notifyRbacChanged(payload = { type: 'local' }) {
       bc.postMessage(payload);
       bc.close();
     }
-  } catch {}
+  } catch (err) {
+    console.debug('[MiniRBAC] BroadcastChannel notify unavailable:', err?.message || err);
+  }
   try {
     window.dispatchEvent(new CustomEvent('vinacore:rbac-updated', { detail: payload }));
-  } catch {}
+  } catch (err) {
+    console.debug('[MiniRBAC] CustomEvent dispatch failed:', err?.message || err);
+  }
 }

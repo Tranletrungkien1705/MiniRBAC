@@ -91,8 +91,11 @@ function AppInner() {
       const res = await apiFetch('/api/orgs');
       setOrgs(res.items || []);
       setCurrentOrgId(res.currentOrgId || '');
-    } catch {}
-  }, []);
+    } catch (err) {
+      console.warn('[MiniRBAC] Không thể tải danh sách tổ chức:', err?.message || err);
+      if (err?.status !== 401) notify('Không thể tải danh sách tổ chức.', true);
+    }
+  }, [notify]);
 
   const checkSession = useCallback(async () => {
     try {
@@ -117,7 +120,7 @@ function AppInner() {
     });
     apiFetch('/api/auth/config')
       .then((cfg) => { if (cfg?.ssoAuthority) setSsoAuthority(cfg.ssoAuthority); })
-      .catch(() => {});
+      .catch((err) => { console.warn('[MiniRBAC] Không thể tải cấu hình SSO:', err?.message || err); });
     checkSession();
   }, [checkSession]);
 
@@ -139,7 +142,10 @@ function AppInner() {
         window.location.assign(res.ssoLogoutUrl);
         return;
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[MiniRBAC] Lỗi gọi API đăng xuất:', err?.message || err);
+      notify('Không thể gọi API đăng xuất máy chủ, đã xóa phiên cục bộ.', true);
+    }
     setSession({ authenticated: false, checked: true });
   };
 
@@ -162,7 +168,7 @@ function AppInner() {
 
   useEffect(() => {
     if (session.authenticated) {
-      try { sessionStorage.removeItem('vc_sso_retried'); } catch {}
+      try { sessionStorage.removeItem('vc_sso_retried'); } catch (err) { console.debug('[MiniRBAC] sessionStorage unavailable:', err?.message || err); }
       return;
     }
     if (!session.checked) return;
@@ -173,12 +179,14 @@ function AppInner() {
     try {
       if (sessionStorage.getItem('vc_sso_retried') !== '1') {
         const t = setTimeout(() => {
-          try { sessionStorage.setItem('vc_sso_retried', '1'); } catch {}
+          try { sessionStorage.setItem('vc_sso_retried', '1'); } catch (err) { console.debug('[MiniRBAC] sessionStorage unavailable:', err?.message || err); }
           startSsoLogin();
         }, 1200);
         return () => clearTimeout(t);
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[MiniRBAC] SSO retry check failed:', err?.message || err);
+    }
   }, [session.checked, session.authenticated, ssoError, startSsoLogin]);
 
   if (!session.checked || (!session.authenticated && (!ssoError || ssoRetrying))) {

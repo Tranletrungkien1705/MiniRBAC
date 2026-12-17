@@ -523,10 +523,14 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
                         <select
                           className="select"
                           disabled={locked}
-                          value={formState[f.key] ?? ''}
+                          value={formState[f.key] ?? f.options[0] ?? ''}
                           onChange={(e) => setFormState({ ...formState, [f.key]: e.target.value })}
                         >
+                          {f.options.length === 0 && <option value="">— Không có lựa chọn —</option>}
                           {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                          {formState[f.key] && !f.options.includes(formState[f.key]) && (
+                            <option value={formState[f.key]}>{formState[f.key]}</option>
+                          )}
                         </select>
                       </>
                     ) : (

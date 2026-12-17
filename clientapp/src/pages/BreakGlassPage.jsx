@@ -410,7 +410,11 @@ export function BreakGlassPage({ onNotify }) {
               <div className="form-field">
                 <label>Vai trò đặc quyền *</label>
                 <select className="select" required value={form.roleCode} onChange={(e) => setForm({ ...form, roleCode: e.target.value })}>
+                  {roles.length === 0 && <option value="">— Chưa có vai trò —</option>}
                   {roles.map((r) => <option key={r.code} value={r.code}>{r.name || r.code} ({translateSeverity(r.riskLevel)})</option>)}
+                  {form.roleCode && !roles.some((r) => r.code === form.roleCode) && (
+                    <option value={form.roleCode}>{form.roleCode}</option>
+                  )}
                 </select>
               </div>
               <div className="form-field">

@@ -143,7 +143,7 @@ export function Layout({
               <select
                 className="select topbar-org-select"
                 aria-label="Chọn tổ chức"
-                value={currentOrgId || ''}
+                value={currentOrgId || orgs[0]?.id || ''}
                 onChange={(e) => onSwitchOrg?.(e.target.value)}
               >
                 {orgs.map((o) => (
@@ -151,6 +151,9 @@ export function Layout({
                     {o.name} ({o.orgCode || 'TENANT'})
                   </option>
                 ))}
+                {currentOrgId && !orgs.some((o) => String(o.id) === String(currentOrgId)) && (
+                  <option value={currentOrgId}>Tổ chức hiện tại</option>
+                )}
               </select>
             )}
             <VinaNotifBell />

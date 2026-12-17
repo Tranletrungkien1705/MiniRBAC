@@ -274,7 +274,7 @@ app.MapGet("/api/v1/realtime/rbac", async (HttpContext ctx, ITenantContext tc, R
     }
     catch (OperationCanceledException)
     {
-        // Client disconnected cleanly
+        Log.Debug("RBAC SSE client disconnected cleanly for org {OrgId}", tc.OrgId);
     }
     finally
     {
