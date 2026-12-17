@@ -220,9 +220,9 @@ export function BreakGlassPage({ onNotify }) {
     <div>
       <div className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">Chờ Duyệt L1 / L2</div>
+          <div className="kpi-label">Chờ Duyệt Cấp 1 / Cấp 2</div>
           <div className="kpi-value" style={{ color: '#d97706' }}>{(sum.requested || 0) + (sum.pendingL2 || 0)}</div>
-          <div className="kpi-sub">L1: {sum.requested || 0} · L2: {sum.pendingL2 || 0} (Dual Approval)</div>
+          <div className="kpi-sub">Cấp 1: {sum.requested || 0} · Cấp 2: {sum.pendingL2 || 0} (Phê duyệt 2 cấp)</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Đang Khẩn cấp (Live)</div>
@@ -244,9 +244,9 @@ export function BreakGlassPage({ onNotify }) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Nâng quyền Khẩn cấp Break-Glass (Time-Boxed 2–4h · Dual Approval · Hậu kiểm)</h2>
+            <h2 className="card-title">Nâng quyền khẩn cấp (Giới hạn 2–4 giờ · Phê duyệt 2 cấp · Hậu kiểm)</h2>
             <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
-              Chuẩn ISO 27001 A.8.2: Bắt buộc Ticket sự cố ITSM, 2 người duyệt độc lập, tự thu hồi hết giờ &amp; hậu kiểm bắt buộc
+              Chuẩn ISO 27001 A.8.2: Bắt buộc mã sự cố, 2 người duyệt độc lập, tự thu hồi hết giờ &amp; hậu kiểm bắt buộc
             </div>
           </div>
         </div>
@@ -281,14 +281,12 @@ export function BreakGlassPage({ onNotify }) {
           <table>
             <thead>
               <tr>
-                <th>Mã phiên / Ticket</th>
+                <th>Mã phiên &amp; Sự cố</th>
                 <th>Nhân sự &amp; Lý do</th>
-                <th>Vai trò / Scope</th>
-                <th>Thời lượng / Hết hạn</th>
-                <th>Phê duyệt 2 lớp (Dual)</th>
-                <th>Trạng thái</th>
-                <th>Hậu kiểm</th>
-                <th>Hành động</th>
+                <th>Vai trò &amp; Phạm vi</th>
+                <th className="hide-mobile">Phê duyệt 2 cấp</th>
+                <th>Trạng thái &amp; Hậu kiểm</th>
+                <th>Thao tác</th>
               </tr>
             </thead>
             <tbody>
@@ -299,43 +297,38 @@ export function BreakGlassPage({ onNotify }) {
                   onClick={() => navigate(`/break-glass/${bg.id}`)}
                 >
                   <td>
-                    <div className="mono" style={{ fontWeight: 700, color: '#00703c' }}>{bg.sessionNo}</div>
-                    <span className="badge badge-slate">{bg.incidentTicketNo}</span>
-                  </td>
-                  <td style={{ minWidth: 200 }}>
-                    <div style={{ fontWeight: 700 }}>{userNameMap[bg.userKey] || bg.userKey}</div>
-                    <div style={{ fontSize: 11.5, color: '#64748b' }}>{bg.userKey}</div>
-                    <div style={{ fontSize: 11.5, color: '#475569' }}>{bg.reason}</div>
+                    <div className="tnum" style={{ fontWeight: 700, color: '#00703c' }}>{bg.sessionNo}</div>
+                    <span className="badge badge-slate tnum">{bg.incidentTicketNo}</span>
+                    <div className="cell-sub tnum">{bg.durationMinutes} phút</div>
                   </td>
                   <td>
-                    <span className="badge badge-red">{roleNameMap[bg.roleCode] || bg.roleCode}</span>{' '}
-                    <span style={{ fontSize: 11.5, color: '#475569' }}>
-                      {bg.scopeUnitCode ? (scopeNameMap[bg.scopeUnitCode] || bg.scopeUnitCode) : 'Toàn hệ thống'}
-                    </span>
+                    <div style={{ fontWeight: 700 }}>{userNameMap[bg.userKey] || bg.userKey}</div>
+                    <div className="cell-sub">{bg.userKey}</div>
+                    <div className="cell-sub">{bg.reason}</div>
                   </td>
-                  <td className="mono" style={{ fontSize: 11.5 }}>
-                    <div>{bg.durationMinutes} phút</div>
-                    <div style={{ color: '#64748b' }}>
-                      {bg.expiresAtUtc ? new Date(bg.expiresAtUtc).toLocaleString('vi-VN') : 'Chưa kích hoạt'}
+                  <td>
+                    <span className="badge badge-red">{roleNameMap[bg.roleCode] || bg.roleCode}</span>
+                    <div className="cell-sub">
+                      {bg.scopeUnitCode ? (scopeNameMap[bg.scopeUnitCode] || bg.scopeUnitCode) : 'Toàn hệ thống'}
                     </div>
                   </td>
-                  <td style={{ fontSize: 11.5 }}>
+                  <td className="hide-mobile" style={{ fontSize: 12 }}>
                     <div><strong>Cấp 1:</strong> {bg.firstApprover ? (userNameMap[bg.firstApprover] || bg.firstApprover) : 'Chờ duyệt'}</div>
                     <div><strong>Cấp 2:</strong> {bg.secondApprover ? (userNameMap[bg.secondApprover] || bg.secondApprover) : 'Chờ duyệt'}</div>
+                    <div className="cell-sub tnum">
+                      {bg.expiresAtUtc ? `Hết hạn: ${new Date(bg.expiresAtUtc).toLocaleString('vi-VN')}` : 'Chưa kích hoạt'}
+                    </div>
                   </td>
                   <td>
-                    <span className={`badge ${STATUS_BADGE[bg.status] || 'badge-slate'}`}>{translateBreakGlassStatus(bg.status)}</span>
-                  </td>
-                  <td style={{ fontSize: 11.5 }}>
+                    <div style={{ marginBottom: 4 }}>
+                      <span className={`badge ${STATUS_BADGE[bg.status] || 'badge-slate'}`}>{translateBreakGlassStatus(bg.status)}</span>
+                    </div>
                     {bg.postReviewStatus ? (
-                      <>
-                        <span className={`badge ${bg.postReviewStatus === 'PASSED' ? 'badge-green' : 'badge-red'}`}>
-                          {translatePostReview(bg.postReviewStatus)}
-                        </span>
-                        <div style={{ color: '#475569', marginTop: 2 }}>{userNameMap[bg.postReviewBy] || bg.postReviewBy}</div>
-                      </>
+                      <span className={`badge ${bg.postReviewStatus === 'PASSED' ? 'badge-green' : 'badge-red'}`}>
+                        {translatePostReview(bg.postReviewStatus)}
+                      </span>
                     ) : (
-                      <span style={{ color: '#64748b' }}>Chưa hậu kiểm</span>
+                      <div className="cell-sub">Chưa hậu kiểm</div>
                     )}
                   </td>
                   <td onClick={(e) => e.stopPropagation()}>
@@ -349,7 +342,7 @@ export function BreakGlassPage({ onNotify }) {
                       </button>
                       {bg.status === 'REQUESTED' && (
                         <>
-                          <button type="button" className="btn btn-sm btn-primary" onClick={() => approveL1(bg.id)}>Duyệt L1</button>
+                          <button type="button" className="btn btn-sm btn-primary" onClick={() => approveL1(bg.id)}>Duyệt cấp 1</button>
                           <button type="button" className="btn btn-sm btn-danger" onClick={() => revokeEarly(bg)}>Từ chối</button>
                         </>
                       )}
@@ -364,7 +357,7 @@ export function BreakGlassPage({ onNotify }) {
                               setL2Target(bg);
                             }}
                           >
-                            Duyệt L2 &amp; Bật
+                            Duyệt cấp 2 &amp; Bật
                           </button>
                           <button type="button" className="btn btn-sm btn-danger" onClick={() => revokeEarly(bg)}>Hủy</button>
                         </>
@@ -382,7 +375,7 @@ export function BreakGlassPage({ onNotify }) {
                 </tr>
               ))}
               {(data.items || []).length === 0 && (
-                <tr><td colSpan={8} style={{ textAlign: 'center', color: '#64748b' }}>Chưa có phiên Break-Glass nào phù hợp.</td></tr>
+                <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b' }}>Chưa có phiên nâng quyền khẩn cấp nào phù hợp.</td></tr>
               )}
             </tbody>
           </table>

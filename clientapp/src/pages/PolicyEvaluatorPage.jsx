@@ -26,7 +26,7 @@ const PRESET_SCENARIOS = [
     }
   },
   {
-    label: '2. What-If gán PO_APPROVER (Phát hiện SoD)',
+    label: '2. Mô phỏng gán Duyệt mua hàng (Phát hiện xung đột)',
     patch: {
       userKey: 'nam.vo@vinacore.vn',
       simulatedRoleCode: 'PO_APPROVER',
@@ -90,51 +90,51 @@ export function PolicyEvaluatorPage({ onNotify }) {
   const [busy, setBusy] = useState(false);
 
   useVinaPageExport({
-    title: 'Mô phỏng Chính sách ABAC & What-If',
+    title: 'Mô phỏng Chính sách Truy cập & Thử nghiệm Tình huống',
     onExportExcel: () => {
       if (result) {
         return exportTableXlsx(
-          `Kết quả Mô phỏng PDP: ${result.decision} (${result.reasonCode})`,
-          'MoPhongPDP',
+          `Kết quả mô phỏng quyền: ${DECISION_VI[result.decision] || result.decision}`,
+          'MoPhongQuyen',
           ['Tầng đánh giá', 'Kết quả', 'Chi tiết'],
-          (result.steps || []).map((st) => [st.layer, st.passed ? 'PASS' : 'FAIL', st.detail || '']),
-          'mo-phong-chinh-sach-abac-pdp',
-          `Chủ thể: ${result.userKey} · Quyền: ${result.permission} · Scope: ${form.resourceScope || 'ALL'}`
+          (result.steps || []).map((st) => [st.layer, st.passed ? 'Đạt' : 'Chặn', st.detail || '']),
+          'mo-phong-chinh-sach-truy-cap',
+          `Nhân sự: ${result.userKey} · Quyền: ${result.permission} · Phạm vi: ${form.resourceScope || 'Toàn hệ thống'}`
         );
       }
       return exportTableXlsx(
-        'Kịch bản Mô phỏng Chính sách ABAC & What-If (Presets)',
-        'KichBanABAC',
-        ['Kịch bản', 'Chủ thể', 'Quyền', 'Scope', 'Giá trị (VNĐ)', 'Giờ VN', 'MFA'],
+        'Kịch bản Mô phỏng Chính sách Truy cập (Mẫu thử)',
+        'KichBanMoPhong',
+        ['Kịch bản', 'Nhân sự', 'Quyền', 'Phạm vi', 'Giá trị (VNĐ)', 'Giờ VN', 'Xác thực 2 lớp'],
         PRESET_SCENARIOS.map((sc) => [
           sc.label, sc.patch.userKey, sc.patch.permissionCode, sc.patch.resourceScope,
           Number(sc.patch.amountVnd || 0).toLocaleString('vi-VN'), `${sc.patch.hourVn}h`, sc.patch.mfaVerified ? 'Có' : 'Không'
         ]),
-        'mo-phong-chinh-sach-abac-pdp',
+        'mo-phong-chinh-sach-truy-cap',
         `Ngữ cảnh đang nhập: ${form.userKey} · ${form.permissionCode}`
       );
     },
     onExportPdf: () => {
       if (result) {
         return exportTablePdf(
-          `KẾT QUẢ MÔ PHỎNG PDP: ${result.decision} (${result.reasonCode})`,
-          `Chủ thể: ${result.userKey} · Quyền: ${result.permission} · Vai trò hiệu lực: ${(result.effectiveRoles || []).join(', ') || 'Không có'}`,
+          `KẾT QUẢ MÔ PHỎNG QUYỀN: ${DECISION_VI[result.decision] || result.decision}`,
+          `Nhân sự: ${result.userKey} · Quyền: ${result.permission} · Vai trò hiệu lực: ${(result.effectiveRoles || []).join(', ') || 'Không có'}`,
           ['Tầng đánh giá', 'Kết quả', 'Chi tiết'],
-          (result.steps || []).map((st) => [st.layer, st.passed ? 'PASS' : 'FAIL', st.detail || '']),
+          (result.steps || []).map((st) => [st.layer, st.passed ? 'Đạt' : 'Chặn', st.detail || '']),
           false,
-          'mo-phong-chinh-sach-abac-pdp'
+          'mo-phong-chinh-sach-truy-cap'
         );
       }
       return exportTablePdf(
-        'KỊCH BẢN MÔ PHỎNG CHÍNH SÁCH ABAC & WHAT-IF',
+        'KỊCH BẢN MÔ PHỎNG CHÍNH SÁCH TRUY CẬP',
         `Ngữ cảnh hiện tại: ${form.userKey} · Quyền: ${form.permissionCode}`,
-        ['Kịch bản', 'Chủ thể', 'Quyền', 'Scope', 'Số tiền (VNĐ)', 'MFA'],
+        ['Kịch bản', 'Nhân sự', 'Quyền', 'Phạm vi', 'Số tiền (VNĐ)', 'MFA'],
         PRESET_SCENARIOS.map((sc) => [
           sc.label, sc.patch.userKey, sc.patch.permissionCode, sc.patch.resourceScope,
           Number(sc.patch.amountVnd || 0).toLocaleString('vi-VN'), sc.patch.mfaVerified ? 'Có' : 'Không'
         ]),
         true,
-        'mo-phong-chinh-sach-abac-pdp'
+        'mo-phong-chinh-sach-truy-cap'
       );
     }
   }, [result, form]);
@@ -185,7 +185,7 @@ export function PolicyEvaluatorPage({ onNotify }) {
     <div>
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="card-header" style={{ marginBottom: 8 }}>
-          <h2 className="card-title">Kịch bản Mô phỏng Nhanh ("What-If" Presets)</h2>
+          <h2 className="card-title">Kịch bản Mô phỏng Nhanh</h2>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {PRESET_SCENARIOS.map((sc) => (
@@ -204,7 +204,7 @@ export function PolicyEvaluatorPage({ onNotify }) {
       <div className="grid-2">
         <div className="card">
           <div className="card-header">
-            <h2 className="card-title">Trình Mô phỏng Chính sách ABAC + What-If (`POST /api/check`)</h2>
+            <h2 className="card-title">Trình Mô phỏng &amp; Kiểm tra Chính sách Truy cập</h2>
           </div>
 
           <form onSubmit={evaluate} className="form-grid">
@@ -285,7 +285,7 @@ export function PolicyEvaluatorPage({ onNotify }) {
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input type="checkbox" checked={form.dryRun} onChange={(e) => setForm({ ...form, dryRun: e.target.checked })} />
-                Chế độ Dry-Run (không ghi rác Audit Log)
+                Chế độ chạy thử (không lưu vào nhật ký)
               </label>
             </div>
 

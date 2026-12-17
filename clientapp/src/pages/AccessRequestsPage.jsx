@@ -171,9 +171,9 @@ export function AccessRequestsPage({ onNotify }) {
     <div className="card">
       <div className="card-header">
         <div>
-          <h2 className="card-title">Yêu cầu Truy cập & Cấp quyền Tạm thời (JIT Workflow)</h2>
+          <h2 className="card-title">Yêu cầu truy cập &amp; cấp quyền tạm thời</h2>
           <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
-            Quy trình duyệt 3 bước: Khởi tạo → Quản lý duyệt → Bảo mật thẩm định → Cấp phát tạm thời → Tự động thu hồi khi hết hạn
+            Quy trình duyệt 3 bước: Khởi tạo → Quản lý duyệt → Bảo mật thẩm định → Cấp quyền tạm thời → Tự động thu hồi khi hết hạn
           </div>
         </div>
       </div>
@@ -212,14 +212,11 @@ export function AccessRequestsPage({ onNotify }) {
         <table>
           <thead>
             <tr>
-              <th>Mã phiếu</th>
-              <th>Người nhận quyền</th>
-              <th>Vai trò / Phạm vi</th>
-              <th>Thời hạn JIT</th>
-              <th>Cảnh báo SoD</th>
-              <th>Trạng thái</th>
-              <th>Hết hạn UTC</th>
-              <th>Hành động Workflow</th>
+              <th>Phiếu &amp; Thời hạn</th>
+              <th>Người được cấp quyền</th>
+              <th>Vai trò &amp; Phạm vi</th>
+              <th>Xung đột &amp; Trạng thái</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -229,29 +226,33 @@ export function AccessRequestsPage({ onNotify }) {
                 style={{ cursor: 'pointer' }}
                 onClick={() => navigate(`/access-requests/${rq.id}`)}
               >
-                <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>{rq.requestNo}</td>
+                <td>
+                  <div className="tnum" style={{ fontWeight: 700, color: '#00703c' }}>{rq.requestNo}</div>
+                  <div className="cell-sub tnum">
+                    {rq.durationHours ? `Hiệu lực: ${rq.durationHours} giờ` : 'Vĩnh viễn'}
+                  </div>
+                  {rq.expiresAtUtc ? (
+                    <div className="cell-sub tnum">Hết hạn: {new Date(rq.expiresAtUtc).toLocaleString('vi-VN')}</div>
+                  ) : null}
+                </td>
                 <td>
                   <div style={{ fontWeight: 700 }}>{userNameMap[rq.targetUserKey] || rq.targetUserKey}</div>
-                  <div style={{ fontSize: 11, color: '#64748b' }}>{rq.targetUserKey}</div>
-                  <div style={{ fontSize: 11, color: '#64748b' }}>Lý do: {rq.businessReason}</div>
+                  <div className="cell-sub">{rq.targetUserKey}</div>
+                  <div className="cell-sub">Lý do: {rq.businessReason}</div>
                 </td>
                 <td>
-                  <span className="badge badge-blue">{roleNameMap[rq.roleCode] || rq.roleCode}</span>{' '}
-                  <span style={{ fontSize: 11.5, color: '#475569' }}>
+                  <span className="badge badge-blue">{roleNameMap[rq.roleCode] || rq.roleCode}</span>
+                  <div className="cell-sub">
                     {rq.scopeUnitCode ? (scopeNameMap[rq.scopeUnitCode] || rq.scopeUnitCode) : 'Toàn hệ thống'}
-                  </span>
+                  </div>
                 </td>
-                <td>{rq.durationHours ? `${rq.durationHours} giờ` : 'Vĩnh viễn'}</td>
                 <td>
+                  <div style={{ marginBottom: 4 }}>
+                    <span className={`badge ${STATUS_BADGE[rq.status] || 'badge-slate'}`}>{translateJitStatus(rq.status)}</span>
+                  </div>
                   {rq.sodConflictSummary
                     ? <span className={`badge ${rq.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>{translateSeverity(rq.sodSeverity)}: {translateSodSummaryEntry(rq.sodConflictSummary)}</span>
-                    : <span className="badge badge-green">Sạch xung đột</span>}
-                </td>
-                <td>
-                  <span className={`badge ${STATUS_BADGE[rq.status] || 'badge-slate'}`}>{translateJitStatus(rq.status)}</span>
-                </td>
-                <td className="mono" style={{ fontSize: 11 }}>
-                  {rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—'}
+                    : <span className="badge badge-green">Không có xung đột</span>}
                 </td>
                 <td onClick={(e) => e.stopPropagation()}>
                   <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
@@ -276,7 +277,7 @@ export function AccessRequestsPage({ onNotify }) {
                     )}
                     {rq.status === 'SecurityApproved' && (
                       <>
-                        <button type="button" className="btn btn-sm btn-primary" onClick={() => runAction(rq.id, 'PROVISION')}>Cấp phát JIT</button>
+                        <button type="button" className="btn btn-sm btn-primary" onClick={() => runAction(rq.id, 'PROVISION')}>Cấp quyền</button>
                         <button type="button" className="btn btn-sm btn-danger" onClick={() => runAction(rq.id, 'REJECT')}>Từ chối</button>
                       </>
                     )}
@@ -288,7 +289,7 @@ export function AccessRequestsPage({ onNotify }) {
               </tr>
             ))}
             {data.items.length === 0 && (
-              <tr><td colSpan={8} style={{ textAlign: 'center', color: '#64748b' }}>Không có phiếu yêu cầu nào.</td></tr>
+              <tr><td colSpan={5} style={{ textAlign: 'center', color: '#64748b' }}>Không có phiếu yêu cầu nào.</td></tr>
             )}
           </tbody>
         </table>

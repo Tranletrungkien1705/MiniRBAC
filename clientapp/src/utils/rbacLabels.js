@@ -64,6 +64,109 @@ export const ABAC_OUTCOME_VI = {
   FAILED_IP: 'IP ngoài dải mạng tin cậy',
 };
 
+export const ACTION_VERB_VI = {
+  VIEW: 'Xem dữ liệu',
+  READ: 'Xem dữ liệu',
+  LIST: 'Tra cứu danh sách',
+  CREATE: 'Tạo mới',
+  EDIT: 'Chỉnh sửa',
+  UPDATE: 'Cập nhật',
+  DELETE: 'Xóa dữ liệu',
+  APPROVE: 'Phê duyệt',
+  REJECT: 'Từ chối',
+  EXPORT: 'Xuất dữ liệu',
+  MANAGE: 'Quản trị cấu hình',
+  CLOSE: 'Đóng / Nghiệm thu',
+  RUN: 'Thực thi',
+  ALLOCATE: 'Cấp phát',
+  ISSUE: 'Phát hành',
+  CONFIRM: 'Xác nhận',
+  EXECUTE: 'Thực thi',
+  RELEASE: 'Phê duyệt giải ngân',
+  PAID: 'Xác nhận thanh toán',
+  DESIGN: 'Thiết kế biểu mẫu',
+  PUBLISH: 'Phát hành',
+  REVIEW: 'Thẩm định & duyệt',
+  ADJUST: 'Điều chỉnh',
+  SIGN: 'Ký số',
+};
+
+export const ROLE_TYPE_VI = {
+  BUSINESS: 'Vai trò nghiệp vụ',
+  TECHNICAL: 'Vai trò kỹ thuật',
+  SYSTEM: 'Vai trò hệ thống',
+  EMERGENCY: 'Vai trò khẩn cấp',
+  ADMIN: 'Vai trò quản trị',
+};
+
+export const EMPLOYMENT_TYPE_VI = {
+  FULLTIME: 'Nhân viên chính thức',
+  PARTTIME: 'Bán thời gian',
+  CONTRACTOR: 'Cộng tác viên / Nhà thầu',
+  INTERN: 'Thực tập sinh',
+  DEALER: 'Đại lý / Đối tác',
+};
+
+export const USER_STATUS_VI = {
+  ACTIVE: 'Đang hoạt động',
+  ON_LEAVE: 'Đang nghỉ phép',
+  SUSPENDED: 'Tạm khóa',
+  OFFBOARDED: 'Đã nghỉ việc',
+  INACTIVE: 'Ngừng hoạt động',
+};
+
+export const UNIT_TYPE_VI = {
+  COMPANY: 'Toàn tập đoàn',
+  HEADQUARTERS: 'Trụ sở chính',
+  HQ: 'Trụ sở chính',
+  REGION: 'Khu vực',
+  BRANCH: 'Chi nhánh / Showroom',
+  SHOWROOM: 'Showroom / Chi nhánh',
+  WAREHOUSE: 'Kho vận',
+  WORKSHOP: 'Xưởng dịch vụ',
+  SERVICE: 'Xưởng dịch vụ',
+  DEPARTMENT: 'Phòng ban',
+  SYSTEM: 'Hệ thống',
+  APP: 'Ứng dụng',
+};
+
+export const AUDIT_ACTION_VI = {
+  'JIT.REQUESTED': 'Gửi đề nghị cấp quyền tạm thời',
+  'JIT.MANAGER_APPROVED': 'Quản lý trực tiếp phê duyệt',
+  'JIT.SECURITY_APPROVED': 'Bộ phận Bảo mật phê duyệt',
+  'JIT.PROVISIONED': 'Kích hoạt quyền tạm thời',
+  'JIT.AUTO_REVOKED': 'Thu hồi quyền tạm thời',
+  'JIT.AUTO_EXPIRED': 'Hết hạn & tự thu hồi quyền',
+  'JIT.ASSIGNMENT_EXPIRED': 'Hết hạn phân quyền tạm thời',
+  'JIT.REJECTED': 'Từ chối đề nghị cấp quyền',
+  'BREAK_GLASS.REQUESTED': 'Yêu cầu nâng quyền khẩn cấp',
+  'BREAK_GLASS.APPROVED_L1': 'Phê duyệt khẩn cấp cấp 1',
+  'BREAK_GLASS.ACTIVATED': 'Đồng duyệt cấp 2 & kích hoạt khẩn cấp',
+  'BREAK_GLASS.REVOKED': 'Thu hồi / Hủy phiên khẩn cấp',
+  'BREAK_GLASS.AUTO_EXPIRED': 'Tự động đóng phiên khẩn cấp hết hạn',
+  'BREAK_GLASS.POST_REVIEWED': 'Hoàn tất hậu kiểm sau sự cố',
+  CHECK: 'Kiểm tra quyền truy cập',
+  GRANT: 'Cấp quyền cho vai trò',
+  REVOKE: 'Thu hồi quyền khỏi vai trò',
+  ASSIGN: 'Gán vai trò cho nhân sự',
+  UNASSIGN: 'Gỡ vai trò khỏi nhân sự',
+  'JML.LEAVER_REVOKE': 'Thu hồi quyền khi nhân sự nghỉ việc',
+  'REVIEW.CAMPAIGN_CREATE': 'Tạo đợt rà soát định kỳ',
+  'REVIEW.CAMPAIGN_COMPLETE': 'Hoàn tất đợt rà soát định kỳ',
+  'REVIEW.CERTIFY': 'Xác nhận giữ nguyên quyền',
+  'REVIEW.REVOKE': 'Thu hồi quyền qua rà soát',
+  'REVIEW.ESCALATE': 'Chuyển cấp xử lý rà soát',
+  'PERMISSION.CREATE': 'Tạo mới quyền chức năng',
+  'PERMISSION.DELETE': 'Xóa quyền chức năng',
+  'ROLE.DELETE': 'Xóa vai trò',
+  'USER.DELETE': 'Xóa nhân sự',
+  'ORG.DELETE': 'Xóa tổ chức',
+  'ORG.KEY_ROTATE': 'Xoay vòng khóa bảo mật',
+  'SCOPE.DELETE': 'Xóa phạm vi đơn vị',
+  'SOD.DELETE': 'Xóa quy tắc xung đột',
+  'ABAC.DELETE': 'Xóa chính sách truy cập',
+};
+
 export const MODULE_VI = {
   General: 'Dùng chung',
   GENERAL: 'Dùng chung',
@@ -79,6 +182,11 @@ export const MODULE_VI = {
   PO: 'Mua hàng & Cung ứng',
   AUTH: 'Xác thực & Phiên',
   AUDIT: 'Kiểm toán & Tuân thủ',
+  FORM: 'Biểu mẫu & Ấn chỉ',
+  PROCUREMENT: 'Mua sắm & NCC',
+  TREASURY: 'Ngân quỹ & Thanh toán',
+  VEHICLE: 'Quản lý Xe & VIN',
+  WARRANTY: 'Bảo hành & Bồi thường',
 };
 
 export function translateSeverity(val) {
@@ -114,6 +222,46 @@ export function translateBreakGlassStatus(val) {
 export function translatePostReview(val) {
   const k = String(val || '').trim().toUpperCase();
   return POST_REVIEW_VI[k] || val || 'Chưa hậu kiểm';
+}
+
+export function translateActionVerb(val, permCode = '') {
+  const k = String(val || '').trim().toUpperCase();
+  if (k && k !== 'VIEW' && ACTION_VERB_VI[k]) return ACTION_VERB_VI[k];
+  const suffix = String(permCode || '').trim().split('.').pop()?.toUpperCase();
+  if (suffix && ACTION_VERB_VI[suffix]) return ACTION_VERB_VI[suffix];
+  return ACTION_VERB_VI[k] || val || 'Xem dữ liệu';
+}
+
+export function translateRoleType(val) {
+  const k = String(val || '').trim().toUpperCase();
+  return ROLE_TYPE_VI[k] || val || 'Vai trò nghiệp vụ';
+}
+
+export function translateEmploymentType(val) {
+  const k = String(val || '').trim().toUpperCase();
+  return EMPLOYMENT_TYPE_VI[k] || val || 'Nhân viên chính thức';
+}
+
+export function translateUserStatus(val) {
+  const k = String(val || '').trim().toUpperCase();
+  return USER_STATUS_VI[k] || val || 'Đang hoạt động';
+}
+
+export function translateUnitType(val) {
+  const k = String(val || '').trim().toUpperCase();
+  return UNIT_TYPE_VI[k] || val || 'Đơn vị';
+}
+
+export function translateAuditAction(val) {
+  const raw = String(val || '').trim();
+  const k = raw.toUpperCase();
+  return AUDIT_ACTION_VI[k] || raw || 'Thao tác hệ thống';
+}
+
+export function translateAuditResult(allowed) {
+  if (allowed === false) return 'Từ chối hoặc Thu hồi';
+  if (allowed === true) return 'Hợp lệ';
+  return 'Ghi nhận thông tin';
 }
 
 export function translateReasonCode(code) {

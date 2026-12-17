@@ -1,4 +1,4 @@
-import{r as U,j as N}from"./index-NcqVdAXm.js";const V=`
+import{r as U,j as N}from"./index-CFTsnydu.js";const V=`
 attribute vec2 a_pos;
 varying vec2 v_uv;
 void main() {

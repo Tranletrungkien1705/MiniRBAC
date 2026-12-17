@@ -3,10 +3,15 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx, slugifyFileName } from '../api';
 import { useVinaPageExport } from '../vinacore-ui';
 import {
+  translateActionVerb,
+  translateAuditAction,
+  translateAuditResult,
   translateBreakGlassStatus,
+  translateModule,
   translatePiiClass,
   translatePostReview,
   translateSeverity,
+  translateUnitType,
   userOptionLabel
 } from '../utils/rbacLabels';
 
@@ -21,21 +26,21 @@ const STATUS_BADGE = {
 };
 
 const STATUS_DESC = {
-  REQUESTED: 'Chờ Phê duyệt Cấp 1 (Dual-Approval Bước 1)',
-  PENDING_L2: 'Đã duyệt L1 · Chờ Đồng phê duyệt Cấp 2 & Kích hoạt',
+  REQUESTED: 'Chờ phê duyệt cấp 1 (Xác thực 2 lớp bước 1)',
+  PENDING_L2: 'Đã duyệt cấp 1 · Chờ đồng phê duyệt cấp 2 & kích hoạt',
   ACTIVE_EMERGENCY: 'Đang nâng quyền khẩn cấp — Đồng hồ tự thu hồi đang chạy',
   POST_REVIEW_PENDING: 'Đã thu hồi đặc quyền · Bắt buộc hậu kiểm trong 24 giờ',
-  AUDITED_CLOSED: 'Đã hoàn tất hậu kiểm (PASSED) & Đóng hồ sơ',
-  VIOLATION_FLAGGED: 'Hậu kiểm phát hiện vi phạm phạm vi (VIOLATION)',
+  AUDITED_CLOSED: 'Đã hoàn tất hậu kiểm (Đạt yêu cầu) & đóng hồ sơ',
+  VIOLATION_FLAGGED: 'Hậu kiểm phát hiện vi phạm phạm vi thao tác',
   REJECTED: 'Đã hủy / Từ chối trước khi kích hoạt'
 };
 
 const BG_STEPS = [
-  { key: 'REQUESTED', title: '1. Mở sự cố & Yêu cầu', desc: 'Gắn Ticket ITSM' },
-  { key: 'PENDING_L2', title: '2. Duyệt L1 (Cấp 1)', desc: 'Xác thực sự cố P1' },
-  { key: 'ACTIVE_EMERGENCY', title: '3. Duyệt L2 & Kích hoạt', desc: 'Dual-Approval độc lập' },
-  { key: 'POST_REVIEW_PENDING', title: '4. Thu hồi & Chờ hậu kiểm', desc: 'Tự đóng khi hết TTL' },
-  { key: 'CLOSED', title: '5. Hậu kiểm & Niêm phong', desc: 'ISO 27001 A.8.2' }
+  { key: 'REQUESTED', title: '1. Mở sự cố & Yêu cầu', desc: 'Gắn mã sự cố' },
+  { key: 'PENDING_L2', title: '2. Duyệt cấp 1', desc: 'Xác thực sự cố khẩn cấp' },
+  { key: 'ACTIVE_EMERGENCY', title: '3. Duyệt cấp 2 & Kích hoạt', desc: 'Đồng phê duyệt độc lập' },
+  { key: 'POST_REVIEW_PENDING', title: '4. Thu hồi & Chờ hậu kiểm', desc: 'Tự đóng khi hết thời hạn' },
+  { key: 'CLOSED', title: '5. Hậu kiểm & Lưu trữ', desc: 'Chuẩn ISO 27001 A.8.2' }
 ];
 
 const BG_STEP_INDEX = {
@@ -294,38 +299,38 @@ export function BreakGlassDetailPage({ onNotify }) {
   }, [elevatedPermissions]);
 
   useVinaPageExport({
-    title: session?.sessionNo ? `Hồ sơ Break-Glass ${session.sessionNo}` : `Chi tiết Break-Glass #${id}`,
+    title: session?.sessionNo ? `Hồ sơ khẩn cấp ${session.sessionNo}` : `Chi tiết nâng quyền khẩn cấp #${id}`,
     onExportExcel: () => exportTableXlsx(
-      `Hồ sơ Nâng quyền Khẩn cấp Break-Glass — ${session?.sessionNo || id}`,
+      `Hồ sơ nâng quyền khẩn cấp — ${session?.sessionNo || id}`,
       'BreakGlassDetail',
-      ['Thời điểm', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả', 'SHA-256 Hash'],
+      ['Thời điểm', 'Thao tác', 'Người thực hiện', 'Đối tượng', 'Nội dung chi tiết', 'Kết quả', 'Mã xác thực'],
       audits.map((a) => [
         fmtDate(a.createdAt || a.createdAtUtc),
-        a.action,
-        a.actor || 'system',
+        translateAuditAction(a.action),
+        a.actor || 'Hệ thống',
         a.target || '—',
         a.detail || '—',
-        a.allowed === false ? 'DENY / REVOKED' : 'ALLOW',
+        translateAuditResult(a.allowed),
         a.entryHash || '—'
       ]),
       slugifyFileName(`break-glass-${session?.sessionNo || id}`),
-      `Ticket: ${session?.incidentTicketNo || '—'} · Nhân sự: ${session?.userKey || '—'} · Vai trò: ${session?.roleCode || '—'} · Trạng thái: ${session?.status || '—'}`
+      `Mã sự cố: ${session?.incidentTicketNo || '—'} · Nhân sự: ${session?.userKey || '—'} · Vai trò: ${roleDetail?.name || session?.roleCode || '—'} · Trạng thái: ${translateBreakGlassStatus(session?.status)}`
     ),
     onExportPdf: () => exportTablePdf(
-      `HỒ SƠ NÂNG QUYỀN KHẨN CẤP BREAK-GLASS — ${session?.sessionNo || id}`,
-      `Ticket ${session?.incidentTicketNo || '—'} · ${session?.userKey || '—'} (${session?.roleCode || '—'}) · L1: ${session?.firstApprover || '—'} · L2: ${session?.secondApprover || '—'}`,
-      ['Thời điểm', 'Hành động', 'Tác nhân', 'Chi tiết', 'Kết quả'],
+      `HỒ SƠ NÂNG QUYỀN KHẨN CẤP — ${session?.sessionNo || id}`,
+      `Mã sự cố ${session?.incidentTicketNo || '—'} · ${session?.userKey || '—'} (${roleDetail?.name || session?.roleCode || '—'}) · Cấp 1: ${session?.firstApprover || '—'} · Cấp 2: ${session?.secondApprover || '—'}`,
+      ['Thời điểm', 'Thao tác', 'Người thực hiện', 'Nội dung chi tiết', 'Kết quả'],
       audits.map((a) => [
         fmtDate(a.createdAt || a.createdAtUtc),
-        a.action,
-        a.actor || 'system',
+        translateAuditAction(a.action),
+        a.actor || 'Hệ thống',
         a.detail || '—',
-        a.allowed === false ? 'DENY / REVOKED' : 'ALLOW'
+        translateAuditResult(a.allowed)
       ]),
       true,
       slugifyFileName(`break-glass-${session?.sessionNo || id}`)
     )
-  }, [session, id, audits]);
+  }, [session, roleDetail, id, audits]);
 
   const handleApproveL1 = async (e) => {
     e.preventDefault();
@@ -481,29 +486,29 @@ export function BreakGlassDetailPage({ onNotify }) {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
               <Link to="/break-glass" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
-                Nâng quyền Khẩn cấp Break-Glass
+                Nâng quyền khẩn cấp
               </Link>{' '}
-              / <span className="mono">{session.sessionNo}</span>
+              / <span className="tnum">{session.sessionNo}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
-                Hồ sơ Khẩn cấp {session.sessionNo}
+                Hồ sơ khẩn cấp <span className="tnum">{session.sessionNo}</span>
               </h1>
               <span className={`badge ${STATUS_BADGE[session.status] || 'badge-slate'}`}>
                 {translateBreakGlassStatus(session.status)}
               </span>
-              <span className="badge badge-slate mono">Ticket: {session.incidentTicketNo}</span>
+              <span className="badge badge-slate tnum">Mã sự cố: {session.incidentTicketNo}</span>
               <span className="badge badge-red">{roleDetail?.name || session.roleCode}</span>
               <span className="badge badge-blue">Phạm vi: {scopeUnit?.unitName || session.scopeUnitCode || 'Toàn hệ thống'}</span>
             </div>
             <div style={{ fontSize: 12.5, color: '#475569', marginTop: 4 }}>
-              {STATUS_DESC[session.status] || session.status} · Khởi tạo lúc {fmtDate(session.createdAtUtc)}
+              {STATUS_DESC[session.status] || translateBreakGlassStatus(session.status)} · Khởi tạo lúc {fmtDate(session.createdAtUtc)}
             </div>
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm" onClick={() => navigate('/break-glass')}>
-              ← Danh sách Break-Glass
+              ← Danh sách hồ sơ
             </button>
             <Link
               to={`/masters/users/${encodeURIComponent(session.userKey)}`}
@@ -543,7 +548,7 @@ export function BreakGlassDetailPage({ onNotify }) {
                   ? (session.secondApprover ? `${session.secondApprover} · ${fmtDate(session.activatedAtUtc)}` : 'Chờ duyệt L2')
                   : st.key === 'POST_REVIEW_PENDING'
                     ? (session.closedAtUtc ? `Thu hồi: ${fmtDate(session.closedAtUtc)}` : (session.expiresAtUtc ? `Hết hạn: ${fmtDate(session.expiresAtUtc)}` : 'Chưa kích hoạt'))
-                    : (session.postReviewBy ? `${session.postReviewStatus} · ${session.postReviewBy}` : 'Chờ hậu kiểm 24h');
+                    : (session.postReviewBy ? `${translatePostReview(session.postReviewStatus)} · ${session.postReviewBy}` : 'Chờ hậu kiểm 24h');
 
             return (
               <div
@@ -556,11 +561,11 @@ export function BreakGlassDetailPage({ onNotify }) {
                   minWidth: 0
                 }}
               >
-                <div style={{ fontSize: 12, fontWeight: 700, color: isDangerStep ? '#b91c1c' : active ? '#b45309' : completed ? '#00703c' : '#475569' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: isDangerStep ? '#b91c1c' : active ? '#b45309' : completed ? '#00703c' : '#475569' }}>
                   {completed ? '✓ ' : active ? '● ' : ''}{st.title}
                 </div>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{st.desc}</div>
-                <div className="mono" style={{ fontSize: 10.8, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>
+                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{st.desc}</div>
+                <div className="tnum" style={{ fontSize: 11.5, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>
                   {metaText}
                 </div>
               </div>
@@ -571,9 +576,9 @@ export function BreakGlassDetailPage({ onNotify }) {
         {/* KPI Row */}
         <div className="kpi-grid" style={{ marginBottom: 0 }}>
           <div className="kpi-card">
-            <div className="kpi-label">Trạng thái TTL Khẩn cấp</div>
+            <div className="kpi-label">Thời hạn hiệu lực khẩn cấp</div>
             <div
-              className="kpi-value mono"
+              className="kpi-value tnum"
               style={{
                 fontSize: 21,
                 color: isEmergencyLive
@@ -589,37 +594,37 @@ export function BreakGlassDetailPage({ onNotify }) {
               {isEmergencyLive
                 ? `Hết hạn tự thu hồi: ${fmtDate(session.expiresAtUtc)}`
                 : session.closedAtUtc
-                  ? `Đóng cửa sổ lúc: ${fmtDate(session.closedAtUtc)}`
-                  : 'Giới hạn ISO 27001 (30–240 phút)'}
+                  ? `Đóng phiên lúc: ${fmtDate(session.closedAtUtc)}`
+                  : 'Giới hạn tối đa 30–240 phút'}
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Đặc quyền Nâng cấp</div>
+            <div className="kpi-label">Đặc quyền nâng cấp</div>
             <div className="kpi-value" style={{ fontSize: 21 }}>
               {elevatedPermissions.length} quyền
             </div>
             <div className="kpi-sub">
-              {criticalPrivCount} quyền rủi ro cao / PII nhạy cảm · Hạn mức: {fmtMoney(roleDetail?.maxApprovalAmountVnd)}
+              {criticalPrivCount} quyền nhạy cảm cao · Hạn mức: {fmtMoney(roleDetail?.maxApprovalAmountVnd)}
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Chuỗi Duyệt 2 Lớp (Dual)</div>
+            <div className="kpi-label">Phê duyệt 2 cấp</div>
             <div className="kpi-value" style={{ fontSize: 16 }}>
-              {session.firstApprover ? 'L1 ✓' : 'L1 ⏳'} · {session.secondApprover ? 'L2 ✓' : 'L2 ⏳'}
+              {session.firstApprover ? 'Cấp 1 ✓' : 'Cấp 1 ⏳'} · {session.secondApprover ? 'Cấp 2 ✓' : 'Cấp 2 ⏳'}
             </div>
             <div className="kpi-sub" style={{ overflowWrap: 'anywhere' }}>
-              L1: {session.firstApprover || 'Chờ'} · L2: {session.secondApprover || 'Chờ'}
+              Cấp 1: {session.firstApprover || 'Chờ'} · Cấp 2: {session.secondApprover || 'Chờ'}
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Hậu kiểm Bắt buộc</div>
+            <div className="kpi-label">Hậu kiểm bắt buộc</div>
             <div
               className="kpi-value"
               style={{
-                fontSize: 20,
+                fontSize: 17,
                 color: session.postReviewStatus === 'PASSED'
                   ? '#00703c'
                   : session.postReviewStatus === 'VIOLATION'
@@ -627,7 +632,9 @@ export function BreakGlassDetailPage({ onNotify }) {
                     : '#d97706'
               }}
             >
-              {session.postReviewStatus || (session.status === 'POST_REVIEW_PENDING' ? 'CẦN HẬU KIỂM' : 'CHƯA ĐẾN BƯỚC')}
+              {session.postReviewStatus
+                ? (session.postReviewStatus === 'PASSED' ? 'Đạt yêu cầu' : 'Phát hiện vi phạm')
+                : (session.status === 'POST_REVIEW_PENDING' ? 'Cần hậu kiểm' : 'Chưa đến bước')}
             </div>
             <div className="kpi-sub">
               {session.postReviewBy ? `Thẩm định bởi ${session.postReviewBy}` : `${audits.length} bản ghi nhật ký liên quan`}
@@ -641,16 +648,16 @@ export function BreakGlassDetailPage({ onNotify }) {
         {/* Left: Emergency Elevation Dossier & Incident Justification */}
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <h2 className="card-title">Hồ sơ Sự cố ITSM &amp; Giải trình Nâng quyền Khẩn cấp</h2>
+            <h2 className="card-title">Hồ sơ sự cố &amp; Lý do nâng quyền khẩn cấp</h2>
           </div>
 
           <div style={{ display: 'grid', gap: 12 }}>
             <div style={{ padding: 12, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
                 <span style={{ fontSize: 11.5, fontWeight: 700, color: '#991b1b', textTransform: 'uppercase' }}>
-                  Mã Sự cố ITSM (Incident Ticket)
+                  Mã sự cố liên quan
                 </span>
-                <span className="badge badge-red mono" style={{ fontSize: 12 }}>{session.incidentTicketNo}</span>
+                <span className="badge badge-red tnum" style={{ fontSize: 12 }}>{session.incidentTicketNo}</span>
               </div>
               <div style={{ fontSize: 12.5, fontWeight: 700, color: '#7f1d1d', marginBottom: 4 }}>
                 Lý do &amp; Phạm vi xử lý khẩn cấp:
@@ -662,34 +669,34 @@ export function BreakGlassDetailPage({ onNotify }) {
 
             <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
-                Nhân sự Nhận Đặc quyền &amp; Phạm vi Áp dụng
+                Nhân sự nhận đặc quyền &amp; Phạm vi áp dụng
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, fontSize: 12 }}>
+              <div className="info-kv-grid">
                 <div>
-                  <strong>Người nhận quyền:</strong>{' '}
-                  <Link to={`/masters/users/${encodeURIComponent(session.userKey)}`} className="mono" style={{ color: '#00703c', fontWeight: 700, textDecoration: 'none' }}>
+                  <strong>Người được cấp quyền:</strong>{' '}
+                  <Link to={`/masters/users/${encodeURIComponent(session.userKey)}`} style={{ color: '#00703c', fontWeight: 700, textDecoration: 'none' }}>
                     {session.userKey}
                   </Link>
                 </div>
                 <div><strong>Họ tên / Chức danh:</strong> {targetUser ? `${targetUser.fullName} (${targetUser.jobTitle || '—'})` : '—'}</div>
-                <div><strong>Người khởi tạo:</strong> <span className="mono">{session.requestedBy || '—'}</span></div>
-                <div><strong>Đơn vị nhân sự:</strong> <span className="mono">{targetUser?.departmentUnitCode || '—'}</span></div>
-                <div><strong>Phạm vi (Scope):</strong> <span className="mono" style={{ fontWeight: 700 }}>{session.scopeUnitCode || 'ALL (Toàn tập đoàn)'}</span></div>
-                <div><strong>Tên đơn vị Scope:</strong> {scopeUnit ? `${scopeUnit.unitName} (${scopeUnit.unitType})` : (session.scopeUnitCode || 'Không giới hạn')}</div>
-                <div><strong>MFA tài khoản:</strong> <span className={`badge ${targetUser?.mfaEnabled === false ? 'badge-red' : 'badge-green'}`}>{targetUser?.mfaEnabled === false ? 'OFF' : 'ON'}</span></div>
-                <div><strong>Vai trò đặc quyền:</strong> <span className="badge badge-red mono">{session.roleCode}</span></div>
+                <div><strong>Người đề nghị:</strong> {session.requestedBy || '—'}</div>
+                <div><strong>Đơn vị nhân sự:</strong> {targetUser?.departmentUnitCode || '—'}</div>
+                <div><strong>Phạm vi áp dụng:</strong> <span style={{ fontWeight: 600 }}>{scopeUnit?.unitName || session.scopeUnitCode || 'Toàn hệ thống'}</span></div>
+                <div><strong>Loại đơn vị:</strong> {scopeUnit ? translateUnitType(scopeUnit.unitType) : (session.scopeUnitCode || 'Không giới hạn')}</div>
+                <div><strong>Xác thực 2 lớp:</strong> <span className={`badge ${targetUser?.mfaEnabled === false ? 'badge-red' : 'badge-green'}`}>{targetUser?.mfaEnabled === false ? 'Tắt' : 'Bật'}</span></div>
+                <div><strong>Vai trò đặc quyền:</strong> <span className="badge badge-red">{roleDetail?.name || session.roleCode}</span></div>
               </div>
             </div>
 
             <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
-                Chuỗi Phê duyệt Độc lập (ISO 27001 A.8.2 Dual-Approval)
+                Chuỗi phê duyệt độc lập (2 cấp)
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, fontSize: 12 }}>
-                <div><strong>Duyệt Cấp 1 (L1):</strong> <span className="mono">{session.firstApprover || 'Chờ phê duyệt'}</span></div>
-                <div><strong>Thời điểm L1:</strong> {fmtDate(session.firstApprovedAtUtc)}</div>
-                <div><strong>Đồng duyệt Cấp 2 (L2):</strong> <span className="mono">{session.secondApprover || 'Chờ phê duyệt'}</span></div>
-                <div><strong>Thời điểm L2:</strong> {fmtDate(session.secondApprovedAtUtc)}</div>
+              <div className="info-kv-grid">
+                <div><strong>Duyệt cấp 1:</strong> {session.firstApprover || 'Chờ phê duyệt'}</div>
+                <div><strong>Thời điểm cấp 1:</strong> <span className="tnum">{fmtDate(session.firstApprovedAtUtc)}</span></div>
+                <div><strong>Đồng duyệt cấp 2:</strong> {session.secondApprover || 'Chờ phê duyệt'}</div>
+                <div><strong>Thời điểm cấp 2:</strong> <span className="tnum">{fmtDate(session.secondApprovedAtUtc)}</span></div>
               </div>
             </div>
           </div>
@@ -698,7 +705,7 @@ export function BreakGlassDetailPage({ onNotify }) {
         {/* Right: Live TTL Countdown & Control Actions */}
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <h2 className="card-title">Đồng hồ TTL Thời gian thực &amp; Điều khiển Phiên / Đóng Hậu kiểm</h2>
+            <h2 className="card-title">Thời hạn hiệu lực &amp; Điều khiển phiên khẩn cấp</h2>
           </div>
 
           {/* Live TTL Panel */}
@@ -714,12 +721,12 @@ export function BreakGlassDetailPage({ onNotify }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
-                  {isEmergencyLive ? 'ĐỒNG HỒ ĐẾM NGƯỢC TỰ THU HỒI (LIVE TTL)' : 'THỜI LƯỢNG & MỐC HẾT HẠN PHIÊN'}
+                  {isEmergencyLive ? 'ĐỒNG HỒ ĐẾM NGƯỢC TỰ THU HỒI' : 'THỜI LƯỢNG & MỐC HẾT HẠN PHIÊN'}
                 </div>
                 <div
-                  className="mono"
+                  className="tnum"
                   style={{
-                    fontSize: 24,
+                    fontSize: 22,
                     fontWeight: 800,
                     marginTop: 2,
                     color: isEmergencyLive ? '#dc2626' : '#0f172a'
@@ -728,11 +735,11 @@ export function BreakGlassDetailPage({ onNotify }) {
                   {isEmergencyLive && remainingMs !== null
                     ? (remainingMs > 0 ? formatCountdownMs(remainingMs) : 'ĐÃ HẾT HẠN — CHỜ THU HỒI')
                     : session.status === 'POST_REVIEW_PENDING'
-                      ? 'Đã kết thúc cửa sổ — Chờ hậu kiểm'
+                      ? 'Đã kết thúc — Chờ hậu kiểm'
                       : session.status === 'AUDITED_CLOSED'
-                        ? 'Đã đóng & Hậu kiểm PASSED'
+                        ? 'Đã đóng & Hậu kiểm đạt yêu cầu'
                         : session.status === 'VIOLATION_FLAGGED'
-                          ? 'Đã đóng & Gắn cờ VIOLATION'
+                          ? 'Đã đóng & Phát hiện vi phạm'
                           : session.status === 'REJECTED'
                             ? 'Đã hủy / Từ chối'
                             : `${session.durationMinutes} phút (chưa kích hoạt)`}
@@ -754,7 +761,7 @@ export function BreakGlassDetailPage({ onNotify }) {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginTop: 10, fontSize: 12 }}>
+            <div className="info-kv-grid tnum" style={{ marginTop: 10 }}>
               <div><strong>Thời lượng cấp:</strong> {session.durationMinutes} phút</div>
               <div><strong>Kích hoạt lúc:</strong> {fmtDate(session.activatedAtUtc)}</div>
               <div><strong>Hết hạn tự thu hồi:</strong> {fmtDate(session.expiresAtUtc)}</div>
@@ -900,11 +907,11 @@ export function BreakGlassDetailPage({ onNotify }) {
               <div style={{ fontWeight: 700, marginBottom: 4 }}>
                 {session.status === 'REJECTED'
                   ? 'Hồ sơ đã bị hủy / từ chối trước khi kích hoạt'
-                  : `Biên bản Hậu kiểm đã chốt: ${session.postReviewStatus || session.status}`}
+                  : `Biên bản hậu kiểm đã chốt: ${translatePostReview(session.postReviewStatus || session.status)}`}
               </div>
               {session.postReviewBy && (
                 <div style={{ fontSize: 12, color: '#475569', marginBottom: 4 }}>
-                  Người thẩm định: <span className="mono">{session.postReviewBy}</span> · Lúc {fmtDate(session.postReviewAtUtc)}
+                  Người thẩm định: <span>{session.postReviewBy}</span> · Lúc <span className="tnum">{fmtDate(session.postReviewAtUtc)}</span>
                 </div>
               )}
               {session.postReviewNotes && (
@@ -922,10 +929,10 @@ export function BreakGlassDetailPage({ onNotify }) {
         <div className="card-header">
           <div>
             <h2 className="card-title">
-              Danh mục Đặc quyền được Nâng cấp ({elevatedPermissions.length} quyền hiệu lực của {session.roleCode})
+              Danh mục đặc quyền được nâng cấp ({elevatedPermissions.length} quyền hiệu lực)
             </h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Vai trò: <strong>{roleDetail?.name || session.roleCode}</strong> ({translateSeverity(roleDetail?.riskLevel || 'HIGH')})
+              Vai trò: <strong>{roleDetail?.name || session.roleCode}</strong> (Mức rủi ro: {translateSeverity(roleDetail?.riskLevel || 'HIGH')})
               {ancestorCodes.length > 0 ? ` · Bao gồm quyền kế thừa từ: ${ancestorCodes.join(' → ')}` : ' · Vai trò độc lập'}
             </div>
           </div>
@@ -943,13 +950,13 @@ export function BreakGlassDetailPage({ onNotify }) {
             <input
               className="input"
               style={{ minWidth: 230 }}
-              placeholder="Tìm mã đặc quyền, mô tả, PII..."
+              placeholder="Tìm tên quyền, mã quyền, phân loại..."
               value={permQuery}
               onChange={(e) => setPermQuery(e.target.value)}
             />
             <select className="select" value={permModule} onChange={(e) => setPermModule(e.target.value)}>
               <option value="">Tất cả phân hệ ({permModules.length})</option>
-              {permModules.map((m) => <option key={m} value={m}>{m}</option>)}
+              {permModules.map((m) => <option key={m} value={m}>{translateModule(m)}</option>)}
             </select>
           </div>
           <span style={{ fontSize: 12, color: '#64748b' }}>
@@ -961,13 +968,10 @@ export function BreakGlassDetailPage({ onNotify }) {
           <table>
             <thead>
               <tr>
-                <th>Mã quyền</th>
-                <th>Mô tả đặc quyền</th>
-                <th>Phân hệ</th>
-                <th>Hành động</th>
-                <th>Phân loại Dữ liệu (PII)</th>
-                <th>Điểm rủi ro</th>
-                <th>Nguồn cấp</th>
+                <th style={{ width: '36%' }}>Quyền chức năng</th>
+                <th style={{ width: '24%' }}>Phân hệ &amp; Thao tác</th>
+                <th style={{ width: '24%' }}>Mức độ nhạy cảm dữ liệu</th>
+                <th style={{ width: '16%' }}>Nguồn cấp</th>
               </tr>
             </thead>
             <tbody>
@@ -977,16 +981,20 @@ export function BreakGlassDetailPage({ onNotify }) {
                 const isInherited = inheritedGrantSet.has(up);
                 return (
                   <tr key={p.code}>
-                    <td className="mono" style={{ fontWeight: 700 }}>{p.code}</td>
-                    <td>{p.name}</td>
-                    <td><span className="badge badge-blue">{p.module || 'General'}</span></td>
-                    <td className="mono">{p.actionVerb || 'VIEW'}</td>
+                    <td>
+                      <div style={{ fontWeight: 700, color: '#0f172a' }}>{p.name}</div>
+                      <div className="cell-sub tnum">{p.code}</div>
+                    </td>
+                    <td>
+                      <span className="badge badge-blue">{translateModule(p.module)}</span>
+                      <div className="cell-sub">Thao tác: {translateActionVerb(p.actionVerb, p.code)}</div>
+                    </td>
                     <td>
                       <span className={`badge ${riskBadgeClass(p.dataClassification)}`}>
                         {translatePiiClass(p.dataClassification)}
                       </span>
+                      <div className="cell-sub tnum">Điểm rủi ro: {p.riskScore ?? 0}</div>
                     </td>
-                    <td className="mono">{p.riskScore ?? 0}</td>
                     <td>
                       {isDirect ? <span className="badge badge-red">Đặc quyền trực tiếp</span> : null}{' '}
                       {isInherited ? <span className="badge badge-amber">Kế thừa cha</span> : null}
@@ -996,7 +1004,7 @@ export function BreakGlassDetailPage({ onNotify }) {
               })}
               {filteredPermissions.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 16 }}>
+                  <td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 16 }}>
                     Không có đặc quyền nào khớp bộ lọc hiện tại.
                   </td>
                 </tr>
@@ -1011,25 +1019,25 @@ export function BreakGlassDetailPage({ onNotify }) {
         <div className="card-header">
           <div>
             <h2 className="card-title">
-              Nhật ký Hậu kiểm Bắt buộc (Post-Incident Audit Trail · {audits.length} bản ghi)
+              Nhật ký hậu kiểm &amp; theo dõi thay đổi ({audits.length} bản ghi)
             </h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Gồm toàn bộ sự kiện Break-Glass của <span className="mono">{session.sessionNo}</span> và thao tác của <span className="mono">{session.userKey}</span> trong cửa sổ khẩn cấp
+              Gồm toàn bộ sự kiện nâng quyền khẩn cấp của <span className="tnum">{session.sessionNo}</span> và thao tác của <span>{session.userKey}</span> trong thời gian hiệu lực (có mã xác thực chống sửa đổi)
             </div>
             {chainStatus && (
               <div style={{ marginTop: 6 }}>
                 <span className={`badge ${chainStatus.valid ? 'badge-green' : 'badge-red'}`}>
-                  {chainStatus.status} · Đã kiểm chứng {chainStatus.hashedLogs}/{chainStatus.totalLogs} bản ghi SHA-256
+                  {chainStatus.valid ? 'Toàn vẹn dữ liệu hợp lệ' : 'Phát hiện sai lệch'} · Đã kiểm chứng {chainStatus.hashedLogs}/{chainStatus.totalLogs} bản ghi
                 </span>
               </div>
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm btn-outline-teal" onClick={handleVerifyAuditChain}>
-              Kiểm chứng Chuỗi băm SHA-256
+              Kiểm chứng tính toàn vẹn
             </button>
             <Link to="/audit-logs" className="btn btn-sm" style={{ textDecoration: 'none' }}>
-              Mở Toàn bộ Audit →
+              Xem toàn bộ nhật ký →
             </Link>
           </div>
         </div>
@@ -1038,42 +1046,43 @@ export function BreakGlassDetailPage({ onNotify }) {
           <table>
             <thead>
               <tr>
-                <th>Thời điểm</th>
-                <th>Hành động</th>
-                <th>Tác nhân</th>
-                <th>Đối tượng</th>
-                <th>Chi tiết</th>
-                <th>Kết quả</th>
-                <th>SHA-256 Hash</th>
+                <th style={{ width: '15%' }}>Thời điểm</th>
+                <th style={{ width: '21%' }}>Thao tác</th>
+                <th style={{ width: '17%' }}>Người thực hiện</th>
+                <th style={{ width: '24%' }}>Nội dung chi tiết</th>
+                <th style={{ width: '13%' }}>Kết quả</th>
+                <th className="hide-mobile" style={{ width: '10%' }}>Mã xác thực</th>
               </tr>
             </thead>
             <tbody>
               {audits.map((a, idx) => (
                 <tr key={a.id ?? idx} style={a._inWindow ? { background: '#fffbeb' } : undefined}>
-                  <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtDate(a.createdAt || a.createdAtUtc)}</td>
+                  <td className="tnum" style={{ fontSize: 12 }}>{fmtDate(a.createdAt || a.createdAtUtc)}</td>
                   <td>
-                    <span className="badge badge-blue mono">{a.action}</span>
+                    <span className="badge badge-blue">{translateAuditAction(a.action)}</span>
                     {a._inWindow ? (
-                      <div style={{ fontSize: 10.5, color: '#b45309', marginTop: 2 }}>Trong cửa sổ khẩn cấp</div>
+                      <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>Trong thời gian khẩn cấp</div>
                     ) : null}
                   </td>
-                  <td className="mono">{a.actor || 'system'}</td>
-                  <td className="mono">{a.target || '—'}</td>
-                  <td>{a.detail || '—'}</td>
+                  <td>{a.actor || 'Hệ thống'}</td>
+                  <td>
+                    <div>{a.detail || '—'}</div>
+                    {a.target ? <div className="cell-sub">Đối tượng: {a.target}</div> : null}
+                  </td>
                   <td>
                     <span className={`badge ${a.allowed === false ? 'badge-red' : 'badge-green'}`}>
-                      {a.allowed === false ? 'DENY / REVOKED' : 'ALLOW'}
+                      {translateAuditResult(a.allowed)}
                     </span>
                   </td>
-                  <td className="mono" style={{ fontSize: 11, color: '#64748b' }}>
+                  <td className="hide-mobile code-hash">
                     {a.entryHash ? `${String(a.entryHash).slice(0, 12)}…` : '—'}
                   </td>
                 </tr>
               ))}
               {audits.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 18 }}>
-                    Chưa có bản ghi nhật ký kiểm toán nào cho phiên {session.sessionNo}.
+                  <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 18 }}>
+                    Chưa có bản ghi nhật ký nào cho phiên {session.sessionNo}.
                   </td>
                 </tr>
               )}

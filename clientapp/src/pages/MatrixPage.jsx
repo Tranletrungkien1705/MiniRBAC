@@ -179,11 +179,10 @@ export function MatrixPage({ onNotify }) {
         <table>
           <thead>
             <tr>
-              <th>Quyền chức năng</th>
-              <th>Phân hệ</th>
-              <th>Phân loại dữ liệu</th>
+              <th style={{ minWidth: 165 }}>Quyền chức năng</th>
+              <th style={{ minWidth: 120 }}>Phân hệ &amp; Độ nhạy</th>
               {(matrix.roles || []).map((r) => (
-                <th key={r.code} style={{ textAlign: 'center', minWidth: 118 }} title={r.code}>
+                <th key={r.code} style={{ textAlign: 'center', minWidth: 80, padding: '8px 6px', fontSize: 11.8 }} title={r.code}>
                   {r.name || r.code}
                 </th>
               ))}
@@ -192,25 +191,28 @@ export function MatrixPage({ onNotify }) {
           <tbody>
             {pageRows.map((p) => (
               <tr key={p.code}>
-                <td style={{ minWidth: 220 }}>
+                <td>
                   <div style={{ fontWeight: 700, color: '#0f172a' }}>{p.name || p.code}</div>
+                  <div className="cell-sub tnum">{p.code}</div>
                 </td>
-                <td><span className="badge badge-blue">{translateModule(p.module)}</span></td>
-                <td><span className="badge badge-slate">{translatePiiClass(p.dataClassification)}</span></td>
+                <td>
+                  <div><span className="badge badge-blue">{translateModule(p.module)}</span></div>
+                  <div style={{ marginTop: 4 }}><span className="badge badge-slate">{translatePiiClass(p.dataClassification)}</span></div>
+                </td>
                 {(matrix.roles || []).map((r) => {
                   const key = `${r.code}::${p.code}`;
                   const has = grantSet.has(key);
                   return (
-                    <td key={key} style={{ textAlign: 'center' }}>
+                    <td key={key} style={{ textAlign: 'center', padding: '6px 5px' }}>
                       <button
                         type="button"
                         disabled={busyKey === key}
                         className={`btn btn-sm ${has ? 'btn-primary' : ''}`}
-                        style={{ opacity: busyKey === key ? 0.72 : 1 }}
+                        style={{ opacity: busyKey === key ? 0.72 : 1, padding: '4px 7px', fontSize: 11.2 }}
                         onClick={() => toggleGrant(r.code, p.code)}
                         title={has ? `Thu hồi "${p.name || p.code}" khỏi "${r.name || r.code}"` : `Cấp "${p.name || p.code}" cho "${r.name || r.code}"`}
                       >
-                        {has ? 'Đã cấp' : 'Chưa cấp'}
+                        {has ? 'Đã cấp' : 'Chưa'}
                       </button>
                     </td>
                   );

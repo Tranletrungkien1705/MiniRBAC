@@ -3,12 +3,19 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, exportTablePdf, exportTableXlsx, slugifyFileName } from '../api';
 import { useVinaPageExport } from '../vinacore-ui';
 import {
+  translateActionVerb,
+  translateAuditAction,
+  translateAuditResult,
+  translateEmploymentType,
   translateEnforcement,
   translateJitStatus,
   translateModule,
   translatePiiClass,
+  translateRoleType,
   translateSeverity,
-  translateSodSummaryEntry
+  translateSodSummaryEntry,
+  translateUnitType,
+  translateUserStatus
 } from '../utils/rbacLabels';
 
 const STATUS_BADGE = {
@@ -23,18 +30,18 @@ const STATUS_BADGE = {
 const STATUS_LABEL = {
   Requested: 'Chờ Quản lý duyệt',
   ManagerApproved: 'Quản lý đã duyệt · Chờ Bảo mật',
-  SecurityApproved: 'Bảo mật đã duyệt · Chờ cấp phát JIT',
-  Provisioned: 'Đang hiệu lực (JIT Active)',
-  AutoRevoked: 'Đã thu hồi / Hết hạn JIT',
+  SecurityApproved: 'Bảo mật đã duyệt · Chờ cấp quyền',
+  Provisioned: 'Đang hiệu lực tạm thời',
+  AutoRevoked: 'Đã tự thu hồi / Hết hạn',
   Rejected: 'Đã từ chối'
 };
 
 const WORKFLOW_STEPS = [
-  { key: 'Requested', title: '1. Khởi tạo yêu cầu', desc: 'Quét SoD & gửi duyệt' },
+  { key: 'Requested', title: '1. Khởi tạo yêu cầu', desc: 'Kiểm tra xung đột & gửi duyệt' },
   { key: 'ManagerApproved', title: '2. Quản lý phê duyệt', desc: 'Xác nhận nhu cầu công việc' },
-  { key: 'SecurityApproved', title: '3. Bảo mật phê duyệt', desc: 'Thẩm định rủi ro & SoD' },
-  { key: 'Provisioned', title: '4. Cấp phát JIT', desc: 'Kích hoạt quyền có thời hạn' },
-  { key: 'AutoRevoked', title: '5. Thu hồi tự động', desc: 'Đóng phiên khi hết hạn' }
+  { key: 'SecurityApproved', title: '3. Bảo mật phê duyệt', desc: 'Thẩm định rủi ro & xung đột' },
+  { key: 'Provisioned', title: '4. Cấp quyền tạm thời', desc: 'Kích hoạt quyền có thời hạn' },
+  { key: 'AutoRevoked', title: '5. Thu hồi tự động', desc: 'Đóng quyền khi hết thời hạn' }
 ];
 
 const STEP_INDEX = {
@@ -342,43 +349,43 @@ export function AccessRequestDetailPage({ onNotify }) {
   }, [grantedPermissions]);
 
   useVinaPageExport({
-    title: request?.requestNo ? `Phiếu JIT ${request.requestNo}` : `Chi tiết Yêu cầu Truy cập #${id}`,
+    title: request?.requestNo ? `Phiếu đề nghị ${request.requestNo}` : `Chi tiết yêu cầu truy cập #${id}`,
     onExportExcel: () => exportTableXlsx(
-      `Hồ sơ Yêu cầu Truy cập JIT — ${request?.requestNo || id}`,
-      'ChiTietYeuCauJIT',
-      ['Mã quyền', 'Mô tả quyền', 'Phân hệ', 'Phân loại PII', 'Điểm rủi ro', 'Nguồn hiệu lực'],
+      `Hồ sơ yêu cầu cấp quyền tạm thời — ${request?.requestNo || id}`,
+      'ChiTietYeuCauQuyen',
+      ['Mã quyền', 'Mô tả quyền', 'Phân hệ', 'Mức độ nhạy cảm', 'Điểm rủi ro', 'Nguồn hiệu lực'],
       grantedPermissions.map((p) => {
         const up = String(p.code).toUpperCase();
         return [
           p.code,
           p.name,
-          p.module || 'General',
-          p.dataClassification || 'INTERNAL',
+          translateModule(p.module),
+          translatePiiClass(p.dataClassification),
           String(p.riskScore ?? 0),
           directGrantSet.has(up) ? 'Trực tiếp' : 'Kế thừa từ vai trò cha'
         ];
       }),
       slugifyFileName(`access-request-${request?.requestNo || id}`),
-      `Nhân sự: ${request?.targetUserKey || '—'} · Vai trò: ${request?.roleCode || '—'} · Trạng thái: ${request?.status || '—'}`
+      `Nhân sự: ${request?.targetUserKey || '—'} · Vai trò: ${roleDetail?.name || request?.roleCode || '—'} · Trạng thái: ${translateJitStatus(request?.status)}`
     ),
     onExportPdf: () => exportTablePdf(
-      `HỒ SƠ YÊU CẦU TRUY CẬP & CẤP QUYỀN JIT — ${request?.requestNo || id}`,
-      `Nhân sự: ${request?.targetUserKey || '—'} · Vai trò: ${request?.roleCode || '—'} (${request?.scopeUnitCode || 'ALL'}) · Trạng thái: ${request?.status || '—'}`,
-      ['Mã quyền', 'Mô tả', 'Phân hệ', 'PII', 'Nguồn'],
+      `HỒ SƠ YÊU CẦU CẤP QUYỀN TẠM THỜI — ${request?.requestNo || id}`,
+      `Nhân sự: ${request?.targetUserKey || '—'} · Vai trò: ${roleDetail?.name || request?.roleCode || '—'} (${scopeUnit?.unitName || request?.scopeUnitCode || 'Toàn hệ thống'}) · Trạng thái: ${translateJitStatus(request?.status)}`,
+      ['Mã quyền', 'Mô tả', 'Phân hệ', 'Mức độ nhạy cảm', 'Nguồn'],
       grantedPermissions.map((p) => {
         const up = String(p.code).toUpperCase();
         return [
           p.code,
           p.name,
-          p.module || 'General',
-          p.dataClassification || 'INTERNAL',
+          translateModule(p.module),
+          translatePiiClass(p.dataClassification),
           directGrantSet.has(up) ? 'Trực tiếp' : 'Kế thừa'
         ];
       }),
       true,
       slugifyFileName(`access-request-${request?.requestNo || id}`)
     )
-  }, [request, id, grantedPermissions, directGrantSet]);
+  }, [request, roleDetail, scopeUnit, id, grantedPermissions, directGrantSet]);
 
   const handleAction = async (action) => {
     if (!request) return;
@@ -387,16 +394,24 @@ export function AccessRequestDetailPage({ onNotify }) {
       onNotify?.('Vui lòng nhập lý do từ chối (tối thiểu 3 ký tự) trước khi xác nhận.', true);
       return;
     }
-    if (action === 'REVOKE' && !window.confirm(`Xác nhận thu hồi ngay quyền JIT của phiếu ${request.requestNo}?`)) {
+    if (action === 'REVOKE' && !window.confirm(`Xác nhận thu hồi ngay quyền tạm thời của phiếu ${request.requestNo}?`)) {
       return;
     }
 
     const defaultComments = {
       MANAGER_APPROVE: 'Quản lý trực tiếp đã xác nhận nhu cầu công việc và phê duyệt',
       SECURITY_APPROVE: 'Bộ phận An toàn thông tin đã thẩm định rủi ro & phê duyệt',
-      PROVISION: 'Cấp phát quyền JIT theo phê duyệt 2 lớp',
-      REVOKE: 'Thu hồi quyền JIT trước thời hạn',
+      PROVISION: 'Cấp quyền tạm thời theo phê duyệt 2 cấp',
+      REVOKE: 'Thu hồi quyền tạm thời trước thời hạn',
       REJECT: trimmed
+    };
+
+    const actionLabels = {
+      MANAGER_APPROVE: 'Quản lý phê duyệt',
+      SECURITY_APPROVE: 'Bảo mật phê duyệt',
+      PROVISION: 'Cấp quyền tạm thời',
+      REVOKE: 'Thu hồi quyền',
+      REJECT: 'Từ chối phiếu'
     };
 
     setSubmitting(true);
@@ -408,7 +423,7 @@ export function AccessRequestDetailPage({ onNotify }) {
           comment: trimmed || defaultComments[action] || ''
         })
       });
-      onNotify?.(`Đã thực hiện bước ${action} cho phiếu ${request.requestNo}`);
+      onNotify?.(`Đã thực hiện bước "${actionLabels[action] || action}" cho phiếu ${request.requestNo}`);
       setActionComment('');
       await loadAll();
     } catch (err) {
@@ -459,13 +474,13 @@ export function AccessRequestDetailPage({ onNotify }) {
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
               <Link to="/access-requests" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
-                Yêu cầu Truy cập &amp; Cấp quyền JIT
+                Yêu cầu truy cập &amp; cấp quyền tạm thời
               </Link>{' '}
-              / <span className="mono">{request.requestNo}</span>
+              / <span className="tnum">{request.requestNo}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <h1 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
-                Hồ sơ Yêu cầu {request.requestNo}
+                Hồ sơ yêu cầu <span className="tnum">{request.requestNo}</span>
               </h1>
               <span className={`badge ${STATUS_BADGE[request.status] || 'badge-slate'}`}>
                 {translateJitStatus(request.status)}
@@ -474,15 +489,15 @@ export function AccessRequestDetailPage({ onNotify }) {
               <span className="badge badge-slate">Phạm vi: {scopeUnit?.unitName || request.scopeUnitCode || 'Toàn hệ thống'}</span>
               {request.sodConflictSummary ? (
                 <span className={`badge ${request.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>
-                  Cảnh báo SoD ({translateSeverity(request.sodSeverity || 'WARN')})
+                  Cảnh báo xung đột ({translateSeverity(request.sodSeverity || 'WARN')})
                 </span>
               ) : (
-                <span className="badge badge-green">Sạch xung đột SoD</span>
+                <span className="badge badge-green">Không có xung đột quyền</span>
               )}
             </div>
             <div style={{ fontSize: 12.5, color: '#475569', marginTop: 4 }}>
-              {STATUS_LABEL[request.status] || request.status} · Tạo lúc {fmtDate(request.createdAtUtc)}
-              {currentOrg ? ` · Tổ chức: ${currentOrg.name} (${currentOrg.orgCode || 'ORG'})` : ''}
+              {STATUS_LABEL[request.status] || translateJitStatus(request.status)} · Tạo lúc {fmtDate(request.createdAtUtc)}
+              {currentOrg ? ` · Tổ chức: ${currentOrg.name}` : ''}
             </div>
           </div>
 
@@ -540,11 +555,11 @@ export function AccessRequestDetailPage({ onNotify }) {
                   minWidth: 0
                 }}
               >
-                <div style={{ fontSize: 12, fontWeight: 700, color: active || completed ? '#00703c' : '#475569' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: active || completed ? '#00703c' : '#475569' }}>
                   {completed ? '✓ ' : active ? '● ' : ''}{st.title}
                 </div>
-                <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>{st.desc}</div>
-                <div className="mono" style={{ fontSize: 10.8, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>
+                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{st.desc}</div>
+                <div className="tnum" style={{ fontSize: 11.5, color: '#334155', marginTop: 4, overflowWrap: 'anywhere' }}>
                   {metaText}
                 </div>
               </div>
@@ -563,7 +578,7 @@ export function AccessRequestDetailPage({ onNotify }) {
               color: '#991b1b'
             }}
           >
-            <strong>Phiếu đã bị từ chối</strong> bởi <span className="mono">{request.rejectedBy || '—'}</span>.
+            <strong>Phiếu đã bị từ chối</strong> bởi <span>{request.rejectedBy || '—'}</span>.
             <div style={{ marginTop: 3, fontSize: 12.5 }}>
               Lý do từ chối: {request.rejectReason || 'Không ghi nhận lý do cụ thể'}
             </div>
@@ -573,7 +588,7 @@ export function AccessRequestDetailPage({ onNotify }) {
         {/* KPI Row */}
         <div className="kpi-grid" style={{ marginBottom: 0 }}>
           <div className="kpi-card">
-            <div className="kpi-label">Thời hạn JIT</div>
+            <div className="kpi-label">Thời hạn hiệu lực</div>
             <div className="kpi-value" style={{ fontSize: 21 }}>
               {request.durationHours ? `${request.durationHours} giờ` : 'Vĩnh viễn'}
             </div>
@@ -582,22 +597,22 @@ export function AccessRequestDetailPage({ onNotify }) {
                 ? (remainingMs > 0 ? `Còn lại: ${formatDurationMs(remainingMs)}` : 'Đã hết hạn — chờ thu hồi')
                 : request.expiresAtUtc
                   ? `Hết hạn: ${fmtDate(request.expiresAtUtc)}`
-                  : 'Đồng hồ bắt đầu chạy khi Cấp phát JIT'}
+                  : 'Đồng hồ tính giờ bắt đầu khi cấp quyền'}
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Phạm vi Quyền Yêu cầu</div>
+            <div className="kpi-label">Phạm vi quyền yêu cầu</div>
             <div className="kpi-value" style={{ fontSize: 21 }}>
               {grantedPermissions.length} quyền
             </div>
             <div className="kpi-sub">
-              {directGrantSet.size} trực tiếp · {inheritedGrantSet.size} kế thừa · {piiPermissionCount} PII/Tài chính
+              {directGrantSet.size} trực tiếp · {inheritedGrantSet.size} kế thừa · {piiPermissionCount} dữ liệu nhạy cảm
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Kết quả Quét SoD</div>
+            <div className="kpi-label">Kiểm tra xung đột quyền</div>
             <div
               className="kpi-value"
               style={{ fontSize: 21, color: request.sodConflictSummary || sodViolations.length > 0 ? '#dc2626' : '#00703c' }}
@@ -605,17 +620,17 @@ export function AccessRequestDetailPage({ onNotify }) {
               {parsedSodEntries.length > 0 ? `${parsedSodEntries.length} xung đột` : '0 xung đột'}
             </div>
             <div className="kpi-sub">
-              {request.sodSeverity ? `Mức cao nhất: ${translateSeverity(request.sodSeverity)}` : 'Không phát hiện vi phạm phân tách nhiệm vụ'}
+              {request.sodSeverity ? `Mức cao nhất: ${translateSeverity(request.sodSeverity)}` : 'Không phát hiện xung đột phân tách nhiệm vụ'}
             </div>
           </div>
 
           <div className="kpi-card">
-            <div className="kpi-label">Hạn mức Vai trò</div>
+            <div className="kpi-label">Hạn mức phê duyệt</div>
             <div className="kpi-value" style={{ fontSize: 18 }}>
               {fmtMoney(roleDetail?.maxApprovalAmountVnd)}
             </div>
             <div className="kpi-sub">
-              Mức rủi ro vai trò: {translateSeverity(roleDetail?.riskLevel || 'MEDIUM')} · Thời hạn tối đa {roleDetail?.maxJitHours ?? 72}h
+              Mức rủi ro vai trò: {translateSeverity(roleDetail?.riskLevel || 'MEDIUM')} · Tối đa {roleDetail?.maxJitHours ?? 72} giờ
             </div>
           </div>
         </div>
@@ -626,20 +641,20 @@ export function AccessRequestDetailPage({ onNotify }) {
         {/* Left: Requester & Target Identity / Org */}
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <h2 className="card-title">Định danh Người yêu cầu, Người nhận quyền &amp; Phạm vi Tổ chức</h2>
+            <h2 className="card-title">Thông tin Người được cấp quyền, Người đề nghị &amp; Phạm vi</h2>
           </div>
 
           <div style={{ display: 'grid', gap: 12 }}>
             <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
-                Người nhận quyền (Target Identity)
+                Người được cấp quyền
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>
                     {targetUser?.fullName || request.targetUserKey}
                   </div>
-                  <div className="mono" style={{ color: '#00703c', fontSize: 12 }}>
+                  <div style={{ color: '#00703c', fontSize: 12.5 }}>
                     <Link to={`/masters/users/${encodeURIComponent(request.targetUserKey)}`} style={{ color: '#00703c', textDecoration: 'none' }}>
                       {request.targetUserKey}
                     </Link>
@@ -647,48 +662,47 @@ export function AccessRequestDetailPage({ onNotify }) {
                 </div>
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                   <span className={`badge ${riskBadgeClass(targetUser?.status || 'ACTIVE')}`}>
-                    {targetUser?.status || 'ACTIVE'}
+                    {translateUserStatus(targetUser?.status || 'ACTIVE')}
                   </span>
                   <span className={`badge ${targetUser?.mfaEnabled === false ? 'badge-red' : 'badge-green'}`}>
-                    MFA: {targetUser?.mfaEnabled === false ? 'OFF' : 'ON'}
+                    Xác thực 2 lớp: {targetUser?.mfaEnabled === false ? 'Tắt' : 'Bật'}
                   </span>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginTop: 8, fontSize: 12 }}>
-                <div><strong>Mã NV:</strong> <span className="mono">{targetUser?.employeeCode || '—'}</span></div>
+              <div className="info-kv-grid" style={{ marginTop: 10 }}>
+                <div><strong>Mã nhân viên:</strong> <span className="tnum">{targetUser?.employeeCode || '—'}</span></div>
                 <div><strong>Chức danh:</strong> {targetUser?.jobTitle || '—'}</div>
-                <div><strong>Đơn vị trực thuộc:</strong> <span className="mono">{targetUser?.departmentUnitCode || '—'}</span></div>
-                <div><strong>Quản lý trực tiếp:</strong> <span className="mono">{targetUser?.managerUserKey || '—'}</span></div>
-                <div><strong>Loại nhân sự:</strong> {targetUser?.employmentType || 'FULLTIME'}</div>
-                <div><strong>Bậc bảo mật:</strong> Level {targetUser?.clearanceLevel ?? 2}</div>
+                <div><strong>Đơn vị trực thuộc:</strong> {targetUser?.departmentUnitCode || '—'}</div>
+                <div><strong>Quản lý trực tiếp:</strong> {targetUser?.managerUserKey || '—'}</div>
+                <div><strong>Loại nhân sự:</strong> {translateEmploymentType(targetUser?.employmentType || 'FULLTIME')}</div>
+                <div><strong>Bậc bảo mật:</strong> Mức {targetUser?.clearanceLevel ?? 2}</div>
               </div>
             </div>
 
             <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
               <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
-                Người lập yêu cầu &amp; Ngữ cảnh Tổ chức / Scope
+                Người đề nghị &amp; Phạm vi áp dụng
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, fontSize: 12 }}>
+              <div className="info-kv-grid">
                 <div>
-                  <strong>Người gửi yêu cầu:</strong>{' '}
-                  <span className="mono">{request.requesterUserKey || '—'}</span>
-                  {requesterUser?.fullName ? ` (${requesterUser.fullName})` : ''}
+                  <strong>Người đề nghị:</strong>{' '}
+                  {requesterUser?.fullName ? `${requesterUser.fullName} (${request.requesterUserKey})` : (request.requesterUserKey || '—')}
                 </div>
                 <div>
-                  <strong>Tổ chức (Tenant):</strong>{' '}
-                  {currentOrg ? `${currentOrg.name} (${currentOrg.orgCode || 'ORG'})` : 'Tenant hiện tại'}
+                  <strong>Tổ chức:</strong>{' '}
+                  {currentOrg ? `${currentOrg.name}` : 'Tổ chức hiện tại'}
                 </div>
                 <div>
-                  <strong>Phạm vi Đơn vị (Scope):</strong>{' '}
-                  <span className="mono" style={{ fontWeight: 700 }}>{request.scopeUnitCode || 'ALL (Toàn tập đoàn)'}</span>
+                  <strong>Phạm vi áp dụng:</strong>{' '}
+                  <span style={{ fontWeight: 600 }}>{scopeUnit?.unitName || request.scopeUnitCode || 'Toàn hệ thống'}</span>
                 </div>
                 <div>
-                  <strong>Chi tiết đơn vị:</strong>{' '}
-                  {scopeUnit ? `${scopeUnit.unitName} (${scopeUnit.unitType})` : (request.scopeUnitCode ? 'Mã đơn vị áp dụng trực tiếp' : 'Không giới hạn chi nhánh/kho')}
+                  <strong>Loại đơn vị:</strong>{' '}
+                  {scopeUnit ? translateUnitType(scopeUnit.unitType) : (request.scopeUnitCode ? `Mã đơn vị ${request.scopeUnitCode}` : 'Không giới hạn chi nhánh/kho')}
                 </div>
               </div>
               <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #e2e8f0', fontSize: 12.5 }}>
-                <div style={{ fontWeight: 700, color: '#334155', marginBottom: 4 }}>Lý do nghiệp vụ (Business Justification):</div>
+                <div style={{ fontWeight: 700, color: '#334155', marginBottom: 4 }}>Lý do đề nghị:</div>
                 <div style={{ color: '#0f172a', whiteSpace: 'pre-wrap' }}>{request.businessReason || '—'}</div>
               </div>
             </div>
@@ -698,7 +712,7 @@ export function AccessRequestDetailPage({ onNotify }) {
         {/* Right: Time-Bound Expiry & Approval/Rejection Workflow */}
         <div className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
-            <h2 className="card-title">Thời hạn Hiệu lực JIT &amp; Phê duyệt / Từ chối</h2>
+            <h2 className="card-title">Thời hạn hiệu lực tạm thời &amp; Phê duyệt</h2>
           </div>
 
           {/* Time-bound Expiry Box */}
@@ -718,19 +732,21 @@ export function AccessRequestDetailPage({ onNotify }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
-                  Cửa sổ Thời gian (Time-Bound JIT Expiry)
+                  Thời hạn hiệu lực tạm thời
                 </div>
-                <div className="mono" style={{ fontSize: 18, fontWeight: 800, marginTop: 2, color: request.status === 'Provisioned' && remainingMs !== null && remainingMs <= 0 ? '#dc2626' : '#0f172a' }}>
+                <div className="tnum" style={{ fontSize: 18, fontWeight: 800, marginTop: 2, color: request.status === 'Provisioned' && remainingMs !== null && remainingMs <= 0 ? '#dc2626' : '#0f172a' }}>
                   {request.status === 'Provisioned' && remainingMs !== null
-                    ? (remainingMs > 0 ? `Còn ${formatDurationMs(remainingMs)}` : 'ĐÃ HẾT HẠN JIT')
+                    ? (remainingMs > 0 ? `Còn ${formatDurationMs(remainingMs)}` : 'ĐÃ HẾT THỜI HẠN HIỆU LỰC')
                     : request.status === 'AutoRevoked'
                       ? 'Đã tự động thu hồi'
                       : request.status === 'Rejected'
                         ? 'Không kích hoạt (Đã từ chối)'
-                        : `Dự kiến ${request.durationHours || 24} giờ kể từ khi cấp phát`}
+                        : `Dự kiến ${request.durationHours || 24} giờ kể từ khi cấp quyền`}
                 </div>
               </div>
-              <span className={`badge ${STATUS_BADGE[request.status] || 'badge-slate'}`}>{request.status}</span>
+              <span className={`badge ${STATUS_BADGE[request.status] || 'badge-slate'}`}>
+                {translateJitStatus(request.status)}
+              </span>
             </div>
 
             {request.status === 'Provisioned' && totalWindowMs && (
@@ -746,9 +762,9 @@ export function AccessRequestDetailPage({ onNotify }) {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginTop: 10, fontSize: 12 }}>
+            <div className="info-kv-grid tnum" style={{ marginTop: 10 }}>
               <div><strong>Tạo phiếu:</strong> {fmtDate(request.createdAtUtc)}</div>
-              <div><strong>Cấp phát JIT:</strong> {fmtDate(request.provisionedAtUtc)}</div>
+              <div><strong>Cấp quyền lúc:</strong> {fmtDate(request.provisionedAtUtc)}</div>
               <div><strong>Hết hạn tự động:</strong> {fmtDate(request.expiresAtUtc)}</div>
               <div><strong>Thu hồi thực tế:</strong> {fmtDate(request.revokedAtUtc)}</div>
             </div>
@@ -764,7 +780,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                   rows={3}
                   value={actionComment}
                   onChange={(e) => setActionComment(e.target.value)}
-                  placeholder="Nhập căn cứ phê duyệt, điều kiện giảm thiểu rủi ro SoD hoặc lý do từ chối (bắt buộc khi Từ chối)..."
+                  placeholder="Nhập căn cứ phê duyệt, điều kiện giảm thiểu rủi ro xung đột hoặc lý do từ chối (bắt buộc khi Từ chối)..."
                 />
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -776,7 +792,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                       disabled={submitting}
                       onClick={() => handleAction('MANAGER_APPROVE')}
                     >
-                      Duyệt Quản lý (Bước 1)
+                      Quản lý phê duyệt (Bước 1)
                     </button>
                     <button
                       type="button"
@@ -796,7 +812,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                       disabled={submitting}
                       onClick={() => handleAction('SECURITY_APPROVE')}
                     >
-                      Duyệt Bảo mật (Bước 2)
+                      Bảo mật phê duyệt (Bước 2)
                     </button>
                     <button
                       type="button"
@@ -816,7 +832,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                       disabled={submitting}
                       onClick={() => handleAction('PROVISION')}
                     >
-                      Cấp phát quyền JIT ngay
+                      Cấp quyền tạm thời ngay
                     </button>
                     <button
                       type="button"
@@ -824,7 +840,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                       disabled={submitting}
                       onClick={() => handleAction('REJECT')}
                     >
-                      Từ chối trước cấp phát
+                      Từ chối trước cấp quyền
                     </button>
                   </>
                 )}
@@ -835,14 +851,14 @@ export function AccessRequestDetailPage({ onNotify }) {
                     disabled={submitting}
                     onClick={() => handleAction('REVOKE')}
                   >
-                    Thu hồi quyền JIT ngay lập tức
+                    Thu hồi quyền ngay lập tức
                   </button>
                 )}
               </div>
             </div>
           ) : (
             <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12.5, color: '#475569' }}>
-              Phiếu đã ở trạng thái kết thúc (<strong>{request.status}</strong>). Toàn bộ dấu vết đã được niêm phong trong Nhật ký Kiểm toán bên dưới.
+              Phiếu đã ở trạng thái kết thúc (<strong>{translateJitStatus(request.status)}</strong>). Toàn bộ lịch sử thao tác đã được lưu trong nhật ký theo dõi bên dưới.
             </div>
           )}
         </div>
@@ -852,13 +868,13 @@ export function AccessRequestDetailPage({ onNotify }) {
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Kết quả Kiểm tra Xung đột Phân tách Nhiệm vụ</h2>
+            <h2 className="card-title">Kết quả kiểm tra xung đột quyền hạn</h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
               Đối chiếu tự động quyền hiện tại của <strong>{targetUser?.fullName || request.targetUserKey}</strong> với vai trò yêu cầu <strong>{roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode}</strong>
             </div>
           </div>
           <span className={`badge ${parsedSodEntries.length > 0 ? (request.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber') : 'badge-green'}`}>
-            {parsedSodEntries.length > 0 ? `Phát hiện ${parsedSodEntries.length} cảnh báo SoD` : 'Sạch xung đột SoD'}
+            {parsedSodEntries.length > 0 ? `Phát hiện ${parsedSodEntries.length} xung đột` : 'Không có xung đột quyền'}
           </span>
         </div>
 
@@ -882,23 +898,23 @@ export function AccessRequestDetailPage({ onNotify }) {
           </div>
         ) : (
           <div style={{ padding: '10px 12px', borderRadius: 8, background: '#ecfdf5', border: '1px solid #86efac', color: '#065f46', fontSize: 12.5, marginBottom: 14 }}>
-            Tại thời điểm lập phiếu, vai trò <strong>{roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode}</strong> không tạo xung đột với các quyền hiện có của <strong>{targetUser?.fullName || request.targetUserKey}</strong>.
+            Tại thời điểm lập phiếu, vai trò <strong>{roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode}</strong> không gây xung đột với các quyền hiện có của <strong>{targetUser?.fullName || request.targetUserKey}</strong>.
           </div>
         )}
 
-        <div className="grid-2">
+        <div className="stack-1">
           <div>
             <h3 className="card-title" style={{ marginBottom: 8, fontSize: 13.5 }}>
-              Vi phạm phân tách nhiệm vụ hiện hữu ({sodViolations.length})
+              Xung đột phân tách nhiệm vụ hiện hữu ({sodViolations.length})
             </h3>
             <div className="table-wrap" data-no-row-detail="true">
               <table>
                 <thead>
                   <tr>
-                    <th>Quy tắc kiểm soát</th>
-                    <th>Cặp quyền/vai trò xung đột</th>
-                    <th>Mức độ</th>
-                    <th>Biện pháp áp dụng</th>
+                    <th style={{ width: '28%' }}>Quy tắc kiểm soát</th>
+                    <th style={{ width: '40%' }}>Cặp quyền / vai trò xung đột</th>
+                    <th style={{ width: '14%' }}>Mức độ</th>
+                    <th style={{ width: '18%' }}>Biện pháp kiểm soát</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -909,7 +925,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                       <tr key={idx}>
                         <td>
                           <div style={{ fontWeight: 700 }}>{v.ruleName || v.ruleCode}</div>
-                          {v.mitigationNote ? <div style={{ fontSize: 11.5, color: '#64748b' }}>{v.mitigationNote}</div> : null}
+                          {v.mitigationNote ? <div className="cell-sub">{v.mitigationNote}</div> : null}
                         </td>
                         <td>{leftLabel} <strong>xung đột với</strong> {rightLabel}</td>
                         <td><span className={`badge ${riskBadgeClass(v.severity)}`}>{v.severityVi || translateSeverity(v.severity)}</span></td>
@@ -920,7 +936,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                   {sodViolations.length === 0 && (
                     <tr>
                       <td colSpan={4} style={{ textAlign: 'center', color: '#00703c', padding: 14 }}>
-                        Không ghi nhận vi phạm phân tách nhiệm vụ hiện hữu trên tài khoản này.
+                        Không ghi nhận xung đột phân tách nhiệm vụ hiện hữu trên tài khoản này.
                       </td>
                     </tr>
                   )}
@@ -931,16 +947,16 @@ export function AccessRequestDetailPage({ onNotify }) {
 
           <div>
             <h3 className="card-title" style={{ marginBottom: 8, fontSize: 13.5 }}>
-              Quy tắc liên quan tới vai trò {roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode} ({relatedSodRules.length})
+              Quy tắc kiểm soát liên quan tới vai trò {roleDetail?.name || rolesMap[roleCodeUpper]?.name || request.roleCode} ({relatedSodRules.length})
             </h3>
             <div className="table-wrap" data-no-row-detail="true">
               <table>
                 <thead>
                   <tr>
-                    <th>Tên quy tắc</th>
-                    <th>Cặp xung đột</th>
-                    <th>Mức độ</th>
-                    <th>Chuẩn áp dụng</th>
+                    <th style={{ width: '28%' }}>Tên quy tắc</th>
+                    <th style={{ width: '40%' }}>Cặp xung đột</th>
+                    <th style={{ width: '14%' }}>Mức độ</th>
+                    <th style={{ width: '18%' }}>Chuẩn áp dụng</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -963,7 +979,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                   {relatedSodRules.length === 0 && (
                     <tr>
                       <td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 14 }}>
-                        Chưa có quy tắc SoD nào gắn trực tiếp với vai trò này.
+                        Chưa có quy tắc xung đột nào gắn trực tiếp với vai trò này.
                       </td>
                     </tr>
                   )}
@@ -979,11 +995,11 @@ export function AccessRequestDetailPage({ onNotify }) {
         <div className="card-header">
           <div>
             <h2 className="card-title">
-              Vai trò Yêu cầu &amp; Phạm vi Quyền Chi tiết ({grantedPermissions.length} quyền hiệu lực)
+              Vai trò yêu cầu &amp; Danh sách quyền chi tiết ({grantedPermissions.length} quyền hiệu lực)
             </h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Vai trò: <strong>{roleDetail?.name || request.roleCode}</strong> ({roleDetail?.roleType || 'BUSINESS'})
-              {ancestorCodes.length > 0 ? ` · Kế thừa từ: ${ancestorCodes.join(' → ')}` : ' · Vai trò cấp gốc'}
+              Vai trò: <strong>{roleDetail?.name || request.roleCode}</strong> ({translateRoleType(roleDetail?.roleType || 'BUSINESS')})
+              {ancestorCodes.length > 0 ? ` · Kế thừa từ: ${ancestorCodes.map((c) => rolesMap[c]?.name || c).join(' → ')}` : ' · Vai trò cấp gốc'}
             </div>
           </div>
           <Link
@@ -1000,13 +1016,13 @@ export function AccessRequestDetailPage({ onNotify }) {
             <input
               className="input"
               style={{ minWidth: 230 }}
-              placeholder="Tìm mã quyền, mô tả, phân loại PII..."
+              placeholder="Tìm tên quyền, mã quyền, phân loại..."
               value={permQuery}
               onChange={(e) => setPermQuery(e.target.value)}
             />
             <select className="select" value={permModule} onChange={(e) => setPermModule(e.target.value)}>
               <option value="">Tất cả phân hệ ({permModules.length})</option>
-              {permModules.map((m) => <option key={m} value={m}>{m}</option>)}
+              {permModules.map((m) => <option key={m} value={m}>{translateModule(m)}</option>)}
             </select>
           </div>
           <span style={{ fontSize: 12, color: '#64748b' }}>
@@ -1018,13 +1034,10 @@ export function AccessRequestDetailPage({ onNotify }) {
           <table>
             <thead>
               <tr>
-                <th>Mã quyền</th>
-                <th>Mô tả nghiệp vụ</th>
-                <th>Phân hệ</th>
-                <th>Hành động</th>
-                <th>Phân loại PII (PDPL)</th>
-                <th>Điểm rủi ro</th>
-                <th>Nguồn hiệu lực</th>
+                <th style={{ width: '36%' }}>Quyền chức năng</th>
+                <th style={{ width: '24%' }}>Phân hệ &amp; Thao tác</th>
+                <th style={{ width: '24%' }}>Mức độ nhạy cảm dữ liệu</th>
+                <th style={{ width: '16%' }}>Nguồn hiệu lực</th>
               </tr>
             </thead>
             <tbody>
@@ -1034,16 +1047,20 @@ export function AccessRequestDetailPage({ onNotify }) {
                 const isInherited = inheritedGrantSet.has(up);
                 return (
                   <tr key={p.code}>
-                    <td className="mono" style={{ fontWeight: 700 }}>{p.code}</td>
-                    <td>{p.name}</td>
-                    <td><span className="badge badge-blue">{translateModule(p.module)}</span></td>
-                    <td className="mono">{p.actionVerb || 'VIEW'}</td>
+                    <td>
+                      <div style={{ fontWeight: 700, color: '#0f172a' }}>{p.name}</div>
+                      <div className="cell-sub tnum">{p.code}</div>
+                    </td>
+                    <td>
+                      <span className="badge badge-blue">{translateModule(p.module)}</span>
+                      <div className="cell-sub">Thao tác: {translateActionVerb(p.actionVerb, p.code)}</div>
+                    </td>
                     <td>
                       <span className={`badge ${riskBadgeClass(p.dataClassification)}`}>
                         {translatePiiClass(p.dataClassification)}
                       </span>
+                      <div className="cell-sub tnum">Điểm rủi ro: {p.riskScore ?? 0}</div>
                     </td>
-                    <td className="mono">{p.riskScore ?? 0}</td>
                     <td>
                       {isDirect ? <span className="badge badge-green">Trực tiếp</span> : null}{' '}
                       {isInherited ? <span className="badge badge-amber">Kế thừa cha</span> : null}
@@ -1053,7 +1070,7 @@ export function AccessRequestDetailPage({ onNotify }) {
               })}
               {filteredPermissions.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 16 }}>
+                  <td colSpan={4} style={{ textAlign: 'center', color: '#64748b', padding: 16 }}>
                     Không có quyền nào khớp bộ lọc hiện tại.
                   </td>
                 </tr>
@@ -1063,17 +1080,17 @@ export function AccessRequestDetailPage({ onNotify }) {
         </div>
       </div>
 
-      {/* Immutable Audit History */}
+      {/* Audit History */}
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Lịch sử Kiểm toán Bất biến (Audit Trail · {audits.length} bản ghi)</h2>
+            <h2 className="card-title">Nhật ký theo dõi thay đổi &amp; phê duyệt ({audits.length} bản ghi)</h2>
             <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-              Nhật ký chuỗi băm SHA-256 ghi nhận toàn bộ quá trình lập phiếu, duyệt 2 lớp, cấp phát và thu hồi JIT
+              Ghi lại toàn bộ quá trình lập phiếu, phê duyệt các cấp, cấp quyền và tự động thu hồi (có mã xác thực chống sửa đổi)
             </div>
           </div>
           <Link to="/audit-logs" className="btn btn-sm" style={{ textDecoration: 'none' }}>
-            Mở Toàn bộ Nhật ký →
+            Xem toàn bộ nhật ký →
           </Link>
         </div>
 
@@ -1081,37 +1098,40 @@ export function AccessRequestDetailPage({ onNotify }) {
           <table>
             <thead>
               <tr>
-                <th>Thời điểm</th>
-                <th>Hành động</th>
-                <th>Người thực hiện</th>
-                <th>Đối tượng</th>
-                <th>Chi tiết</th>
-                <th>Kết quả</th>
-                <th>SHA-256 Hash</th>
+                <th style={{ width: '15%' }}>Thời điểm</th>
+                <th style={{ width: '21%' }}>Thao tác</th>
+                <th style={{ width: '17%' }}>Người thực hiện</th>
+                <th style={{ width: '24%' }}>Nội dung chi tiết</th>
+                <th style={{ width: '13%' }}>Kết quả</th>
+                <th className="hide-mobile" style={{ width: '10%' }}>Mã xác thực</th>
               </tr>
             </thead>
             <tbody>
               {audits.map((a, idx) => (
                 <tr key={a.id ?? idx}>
-                  <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{fmtDate(a.createdAt || a.createdAtUtc)}</td>
-                  <td><span className="badge badge-blue mono">{a.action}</span></td>
-                  <td className="mono">{a.actor || 'system'}</td>
-                  <td className="mono">{a.target || '—'}</td>
-                  <td>{a.detail || '—'}</td>
+                  <td className="tnum" style={{ fontSize: 12 }}>{fmtDate(a.createdAt || a.createdAtUtc)}</td>
+                  <td>
+                    <span className="badge badge-blue">{translateAuditAction(a.action)}</span>
+                  </td>
+                  <td>{a.actor || 'Hệ thống'}</td>
+                  <td>
+                    <div>{a.detail || '—'}</div>
+                    {a.target ? <div className="cell-sub">Đối tượng: {a.target}</div> : null}
+                  </td>
                   <td>
                     <span className={`badge ${a.allowed === false ? 'badge-red' : 'badge-green'}`}>
-                      {a.allowed === false ? 'DENY / REVOKED' : 'ALLOW'}
+                      {translateAuditResult(a.allowed)}
                     </span>
                   </td>
-                  <td className="mono" style={{ fontSize: 11, color: '#64748b' }}>
+                  <td className="hide-mobile code-hash">
                     {a.entryHash ? `${String(a.entryHash).slice(0, 12)}…` : '—'}
                   </td>
                 </tr>
               ))}
               {audits.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 18 }}>
-                    Chưa ghi nhận bản ghi nhật ký kiểm toán nào cho phiếu {request.requestNo}.
+                  <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 18 }}>
+                    Chưa ghi nhận thay đổi nào cho phiếu {request.requestNo}.
                   </td>
                 </tr>
               )}
