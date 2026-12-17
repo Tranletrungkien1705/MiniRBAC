@@ -245,7 +245,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     private async Task<List<string>> ExpandRoleHierarchyAsync(IEnumerable<string> directRoles)
     {
-        var allRoles = await db.Roles.Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
+        var allRoles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
         var map = allRoles.ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var queue = new Queue<string>(directRoles.Select(r => r.Trim().ToUpperInvariant()));
@@ -282,7 +282,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     private async Task<List<UserRole>> GetActiveUserRolesAsync(string userKey, DateTime? nowUtc = null)
     {
         var now = nowUtc ?? DateTime.UtcNow;
-        var rows = await db.UserRoles
+        var rows = await db.UserRoles.AsNoTracking()
             .Where(x => x.OrgId == Org && x.UserKey == userKey && x.Status == "ACTIVE")
             .ToListAsync();
         return rows.Where(x => (!x.ValidFromUtc.HasValue || x.ValidFromUtc.Value <= now) &&
@@ -314,7 +314,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     public async Task<object> ListRolesAsync()
     {
-        var items = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code).Select(x => new
+        var items = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Code).Select(x => new
         {
             x.Code,
             x.Name,
@@ -339,12 +339,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         var r = await db.Roles.FirstOrDefaultAsync(x => x.OrgId == Org && x.Code == roleCode);
         if (r is null) return null;
 
-        var grantedCodes = await db.RolePermissions.Where(p => p.OrgId == Org && p.RoleCode == roleCode)
+        var grantedCodes = await db.RolePermissions.AsNoTracking().Where(p => p.OrgId == Org && p.RoleCode == roleCode)
             .Select(p => p.PermissionCode).ToListAsync();
-        var perms = await db.Permissions.Where(p => p.OrgId == Org && grantedCodes.Contains(p.Code))
+        var perms = await db.Permissions.AsNoTracking().Where(p => p.OrgId == Org && grantedCodes.Contains(p.Code))
             .OrderBy(p => p.Module).ThenBy(p => p.Code)
             .Select(p => new { p.Code, p.Name, p.Module, p.DataClassification, p.RiskScore }).ToListAsync();
-        var users = await db.UserRoles.Where(u => u.OrgId == Org && u.RoleCode == roleCode && u.Status == "ACTIVE")
+        var users = await db.UserRoles.AsNoTracking().Where(u => u.OrgId == Org && u.RoleCode == roleCode && u.Status == "ACTIVE")
             .OrderBy(u => u.UserKey).Select(u => u.UserKey).ToListAsync();
 
         return new
@@ -405,7 +405,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     public async Task<object> ListPermissionsAsync()
     {
-        var items = await db.Permissions.Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code)
+        var items = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code)
             .Select(x => new
             {
                 x.Code,
@@ -486,7 +486,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         var active = await GetActiveUserRolesAsync(userKey);
         var directRoles = active.Select(x => x.RoleCode).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
         var effectiveRoles = directRoles.Count == 0 ? new List<string>() : await ExpandRoleHierarchyAsync(directRoles);
-        var perms = await db.RolePermissions.Where(x => x.OrgId == Org && effectiveRoles.Contains(x.RoleCode))
+        var perms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org && effectiveRoles.Contains(x.RoleCode))
             .Select(x => x.PermissionCode).Distinct().OrderBy(x => x).ToListAsync();
         return new { userKey, roles = directRoles, effectiveRoles, permissions = perms };
     }
@@ -498,8 +498,8 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     public async Task<object> ListUsersAsync()
     {
-        var assignments = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
-        var rolePerms = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync();
+        var assignments = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
+        var rolePerms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var directory = await db.IdentityUsers.Where(x => x.OrgId == Org).ToDictionaryAsync(x => x.UserKey, StringComparer.OrdinalIgnoreCase);
 
         var allKeys = assignments.Select(a => a.UserKey).Concat(directory.Keys).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(k => k);
@@ -530,32 +530,32 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     public async Task<object> MatrixAsync()
     {
-        var roles = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code)
+        var roles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Code)
             .Select(x => new { x.Code, x.Name, x.RiskLevel, x.ParentRoleCode }).ToListAsync();
-        var permissions = await db.Permissions.Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code)
+        var permissions = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code)
             .Select(x => new { x.Code, x.Name, x.Module, x.DataClassification, x.RiskScore }).ToListAsync();
-        var grants = await db.RolePermissions.Where(x => x.OrgId == Org)
+        var grants = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org)
             .Select(x => new { x.RoleCode, x.PermissionCode }).ToListAsync();
         return new { roles, permissions, grants };
     }
 
     public async Task<object> DashboardAsync()
     {
-        var rolesCount = await db.Roles.CountAsync(x => x.OrgId == Org);
-        var permsCount = await db.Permissions.CountAsync(x => x.OrgId == Org);
-        var grantsCount = await db.RolePermissions.CountAsync(x => x.OrgId == Org);
-        var assignmentsCount = await db.UserRoles.CountAsync(x => x.OrgId == Org && x.Status == "ACTIVE");
-        var usersCount = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").Select(x => x.UserKey).Distinct().CountAsync();
-        var auditsCount = await db.AuditLogs.CountAsync(x => x.OrgId == Org);
-        var allowChecks = await db.AuditLogs.CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == true);
-        var denyChecks = await db.AuditLogs.CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == false);
+        var rolesCount = await db.Roles.AsNoTracking().CountAsync(x => x.OrgId == Org);
+        var permsCount = await db.Permissions.AsNoTracking().CountAsync(x => x.OrgId == Org);
+        var grantsCount = await db.RolePermissions.AsNoTracking().CountAsync(x => x.OrgId == Org);
+        var assignmentsCount = await db.UserRoles.AsNoTracking().CountAsync(x => x.OrgId == Org && x.Status == "ACTIVE");
+        var usersCount = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").Select(x => x.UserKey).Distinct().CountAsync();
+        var auditsCount = await db.AuditLogs.AsNoTracking().CountAsync(x => x.OrgId == Org);
+        var allowChecks = await db.AuditLogs.AsNoTracking().CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == true);
+        var denyChecks = await db.AuditLogs.AsNoTracking().CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == false);
 
-        var perms = await db.Permissions.Where(x => x.OrgId == Org).ToListAsync();
+        var perms = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var byModule = perms.GroupBy(p => string.IsNullOrWhiteSpace(p.Module) ? "General" : p.Module!)
             .Select(g => new { module = g.Key, count = g.Count() })
             .OrderByDescending(x => x.count).ToList();
 
-        var roleCoverage = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code)
+        var roleCoverage = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Code)
             .Select(r => new
             {
                 r.Code,
@@ -565,14 +565,14 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 users = db.UserRoles.Count(ur => ur.OrgId == Org && ur.RoleCode == r.Code && ur.Status == "ACTIVE")
             }).ToListAsync();
 
-        var recentAudits = await db.AuditLogs.Where(x => x.OrgId == Org)
+        var recentAudits = await db.AuditLogs.AsNoTracking().Where(x => x.OrgId == Org)
             .OrderByDescending(x => x.Id).Take(10)
             .Select(x => new { x.Id, x.Action, x.Actor, x.Target, x.Detail, x.Allowed, x.CreatedAt })
             .ToListAsync();
 
         var sodViolations = await DetectOrgSodViolationsListAsync();
-        var pendingJitRequests = await db.AccessRequests.CountAsync(x => x.OrgId == Org && (x.Status == "Requested" || x.Status == "ManagerApproved" || x.Status == "SecurityApproved"));
-        var activeJitGrants = await db.AccessRequests.CountAsync(x => x.OrgId == Org && x.Status == "Provisioned");
+        var pendingJitRequests = await db.AccessRequests.AsNoTracking().CountAsync(x => x.OrgId == Org && (x.Status == "Requested" || x.Status == "ManagerApproved" || x.Status == "SecurityApproved"));
+        var activeJitGrants = await db.AccessRequests.AsNoTracking().CountAsync(x => x.OrgId == Org && x.Status == "Provisioned");
         var bi = await ComputeBiMetricsAsync(sodViolations);
 
         return new
@@ -625,7 +625,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
 
-        var query = db.Roles.Where(x => x.OrgId == Org);
+        var query = db.Roles.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(risk))
         {
             var rv = risk.Trim().ToUpperInvariant();
@@ -701,7 +701,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
 
-        var query = db.Permissions.Where(x => x.OrgId == Org);
+        var query = db.Permissions.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(module))
         {
             var m = module.Trim();
@@ -737,7 +737,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
                 rolesCount = db.RolePermissions.Count(rp => rp.OrgId == Org && rp.PermissionCode == x.Code)
             }).ToListAsync();
 
-        var modules = await db.Permissions.Where(x => x.OrgId == Org && x.Module != null)
+        var modules = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org && x.Module != null)
             .Select(x => x.Module!).Distinct().OrderBy(m => m).ToListAsync();
 
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), modules, items };
@@ -773,7 +773,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     {
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
-        var query = db.OrgScopeUnits.Where(x => x.OrgId == Org);
+        var query = db.OrgScopeUnits.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(unitType))
         {
             var ut = unitType.Trim().ToUpperInvariant();
@@ -835,7 +835,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
 
-        var query = db.IdentityUsers.Where(x => x.OrgId == Org);
+        var query = db.IdentityUsers.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(status))
         {
             var st = status.Trim().ToUpperInvariant();
@@ -850,7 +850,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         var pageItems = await query.OrderBy(x => x.UserKey).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
 
         var userKeys = pageItems.Select(x => x.UserKey).ToList();
-        var urRows = await db.UserRoles.Where(x => x.OrgId == Org && userKeys.Contains(x.UserKey) && x.Status == "ACTIVE").ToListAsync();
+        var urRows = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && userKeys.Contains(x.UserKey) && x.Status == "ACTIVE").ToListAsync();
         var items = pageItems.Select(u => new
         {
             u.Id,
@@ -929,7 +929,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
 
-        var query = db.UserRoles.Where(x => x.OrgId == Org);
+        var query = db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(roleCode))
         {
             var rc = roleCode.Trim().ToUpperInvariant();
@@ -1016,7 +1016,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
 
-        var query = db.AuditLogs.Where(x => x.OrgId == Org);
+        var query = db.AuditLogs.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(action))
         {
             var act = action.Trim().ToUpperInvariant();
@@ -1039,7 +1039,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             .Select(x => new { x.Id, x.Action, x.Actor, x.Target, x.Detail, x.Allowed, x.AppCode, x.PrevHash, x.EntryHash, x.CreatedAt })
             .ToListAsync();
 
-        var actions = await db.AuditLogs.Where(x => x.OrgId == Org).Select(x => x.Action).Distinct().OrderBy(a => a).ToListAsync();
+        var actions = await db.AuditLogs.AsNoTracking().Where(x => x.OrgId == Org).Select(x => x.Action).Distinct().OrderBy(a => a).ToListAsync();
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), actions, items };
     }
 
@@ -1107,7 +1107,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         steps.Add(new { layer = "1. Tenant & Subject", passed = true, detail = $"Chủ thể hợp lệ ({identity?.EmploymentType ?? "FULLTIME"}, MFA={(req.MfaVerified ?? identity?.MfaEnabled ?? true)})" });
 
         // Layer 2: Explicit DENY ABAC Policies
-        var abacRules = await db.AbacPolicyRules.Where(a => a.OrgId == Org && a.IsActive).OrderBy(a => a.Priority).ToListAsync();
+        var abacRules = await db.AbacPolicyRules.AsNoTracking().Where(a => a.OrgId == Org && a.IsActive).OrderBy(a => a.Priority).ToListAsync();
         var empType = identity?.EmploymentType ?? "FULLTIME";
         foreach (var rule in abacRules.Where(r => r.Effect == "DENY" && PatternMatches(r.TargetPermissionPattern, permCode)))
         {
@@ -1275,7 +1275,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     {
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
-        var query = db.AbacPolicyRules.Where(x => x.OrgId == Org);
+        var query = db.AbacPolicyRules.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(q))
         {
             var term = q.Trim().ToLowerInvariant();
@@ -1333,7 +1333,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     {
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
-        var query = db.SodConflictRules.Where(x => x.OrgId == Org);
+        var query = db.SodConflictRules.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(severity))
         {
             var sev = severity.Trim().ToUpperInvariant();
@@ -1407,11 +1407,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         if (directRoles.Count == 0) return new List<SodViolationDto>();
 
         var effRoles = await ExpandRoleHierarchyAsync(directRoles);
-        var rolePerms = await db.RolePermissions.Where(x => x.OrgId == Org && effRoles.Contains(x.RoleCode))
+        var rolePerms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org && effRoles.Contains(x.RoleCode))
             .Select(x => x.PermissionCode).Distinct().ToListAsync();
         var permSet = rolePerms.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var rules = await db.SodConflictRules.Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
+        var rules = await db.SodConflictRules.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
         var profile = await db.IdentityUsers.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == userKey);
         var results = new List<SodViolationDto>();
 
@@ -1442,16 +1442,16 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     private async Task<List<SodViolationDto>> DetectOrgSodViolationsListAsync()
     {
         var now = DateTime.UtcNow;
-        var activeAssignments = (await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync())
+        var activeAssignments = (await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync())
             .Where(x => (!x.ValidFromUtc.HasValue || x.ValidFromUtc.Value <= now) &&
                         (!x.ValidToUtc.HasValue || x.ValidToUtc.Value > now))
             .ToList();
-        var roles = await db.Roles.Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
+        var roles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
         var roleParentMap = roles.ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
-        var rolePerms = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync();
+        var rolePerms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var permsByRole = rolePerms.GroupBy(rp => rp.RoleCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Select(x => x.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
-        var rules = await db.SodConflictRules.Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
+        var rules = await db.SodConflictRules.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync();
         var profiles = await db.IdentityUsers.Where(x => x.OrgId == Org).ToDictionaryAsync(x => x.UserKey, StringComparer.OrdinalIgnoreCase);
 
         var violations = new List<SodViolationDto>();
@@ -1530,7 +1530,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         await ExpireJitRequestsAsync();
 
-        var query = db.AccessRequests.Where(x => x.OrgId == Org);
+        var query = db.AccessRequests.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(status))
         {
             var st = status.Trim();
@@ -1565,7 +1565,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             : conflicts.Any(c => c.Severity == "HIGH") ? "HIGH"
             : conflicts.Count > 0 ? "MEDIUM" : null;
 
-        var seq = await db.AccessRequests.CountAsync(x => x.OrgId == Org) + 1;
+        var seq = await db.AccessRequests.AsNoTracking().CountAsync(x => x.OrgId == Org) + 1;
         var now = DateTime.UtcNow;
         var req = new AccessRequest
         {
@@ -1742,8 +1742,8 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     public async Task<object> ListReviewCampaignsAsync()
     {
-        var campaigns = await db.AccessReviewCampaigns.Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).ToListAsync();
-        var items = await db.AccessReviewItems.Where(x => x.OrgId == Org).ToListAsync();
+        var campaigns = await db.AccessReviewCampaigns.AsNoTracking().Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).ToListAsync();
+        var items = await db.AccessReviewItems.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
 
         var result = campaigns.Select(c =>
         {
@@ -1779,7 +1779,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     {
         var c = await db.AccessReviewCampaigns.FirstOrDefaultAsync(x => x.OrgId == Org && x.Id == id);
         if (c is null) return null;
-        var items = await db.AccessReviewItems.Where(x => x.OrgId == Org && x.CampaignId == id)
+        var items = await db.AccessReviewItems.AsNoTracking().Where(x => x.OrgId == Org && x.CampaignId == id)
             .OrderBy(x => x.Decision == "PENDING" ? 0 : 1).ThenBy(x => x.UserKey).ToListAsync();
         var decided = items.Count(i => i.Decision != "PENDING");
         return new
@@ -1795,7 +1795,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
     public async Task<object> CreateReviewCampaignAsync(ReviewCampaignCreateDto dto, string actor)
     {
         var now = DateTime.UtcNow;
-        var seq = await db.AccessReviewCampaigns.CountAsync(x => x.OrgId == Org) + 1;
+        var seq = await db.AccessReviewCampaigns.AsNoTracking().CountAsync(x => x.OrgId == Org) + 1;
         var code = string.IsNullOrWhiteSpace(dto.Code) ? $"REC-{dto.Quarter.Trim().ToUpperInvariant()}-{seq:D2}" : dto.Code.Trim().ToUpperInvariant();
         var camp = new AccessReviewCampaign
         {
@@ -1914,7 +1914,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         page = NormalizePage(page);
         pageSize = NormalizePageSize(pageSize);
 
-        var query = db.Orgs.AsQueryable();
+        var query = db.Orgs.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(q))
         {
             var term = q.Trim().ToLowerInvariant();
@@ -2030,10 +2030,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
     private async Task<BiMetricsSnapshot> ComputeBiMetricsAsync(List<SodViolationDto> sodViolations)
     {
-        var activeAssignments = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
+        var activeAssignments = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
         var roles = await db.Roles.Where(x => x.OrgId == Org).ToDictionaryAsync(r => r.Code, r => r, StringComparer.OrdinalIgnoreCase);
-        var rolePerms = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync();
-        var perms = await db.Permissions.Where(x => x.OrgId == Org).ToListAsync();
+        var rolePerms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
+        var perms = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var totalPerms = Math.Max(1, perms.Count);
 
         var users = activeAssignments.GroupBy(a => a.UserKey, StringComparer.OrdinalIgnoreCase).ToList();
@@ -2070,7 +2070,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         double lpPct = users.Count == 0 ? 100.0 : Math.Round(compliantUsers * 100.0 / users.Count, 1);
 
-        var reviewItems = await db.AccessReviewItems.Where(x => x.OrgId == Org).ToListAsync();
+        var reviewItems = await db.AccessReviewItems.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         double recertPct = reviewItems.Count == 0
             ? 100.0
             : Math.Round(reviewItems.Count(i => i.Decision != "PENDING") * 100.0 / reviewItems.Count, 1);
@@ -2087,7 +2087,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         await ExpireJitRequestsAsync();
 
-        var query = db.BreakGlassSessions.Where(x => x.OrgId == Org);
+        var query = db.BreakGlassSessions.AsNoTracking().Where(x => x.OrgId == Org);
         if (!string.IsNullOrWhiteSpace(status))
         {
             var st = status.Trim().ToUpperInvariant();
@@ -2107,7 +2107,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         var total = await query.CountAsync();
         var items = await query.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
 
-        var allOrg = await db.BreakGlassSessions.Where(x => x.OrgId == Org).ToListAsync();
+        var allOrg = await db.BreakGlassSessions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var summary = new
         {
             total = allOrg.Count,
@@ -2138,7 +2138,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
 
         var mins = Math.Clamp(dto.DurationMinutes, 30, 240);
         var now = DateTime.UtcNow;
-        var seq = await db.BreakGlassSessions.CountAsync(x => x.OrgId == Org) + 1;
+        var seq = await db.BreakGlassSessions.AsNoTracking().CountAsync(x => x.OrgId == Org) + 1;
         var session = new BreakGlassSession
         {
             OrgId = Org,
@@ -2279,15 +2279,15 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         var bi = await ComputeBiMetricsAsync(sodViolations);
         var auditChain = await VerifyAuditChainAsync();
 
-        var perms = await db.Permissions.Where(x => x.OrgId == Org).ToListAsync();
+        var perms = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var piiCodes = perms.Where(p => p.DataClassification is "BASIC_PII" or "SENSITIVE_PII").Select(p => p.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var piiRoles = await db.RolePermissions.Where(rp => rp.OrgId == Org && piiCodes.Contains(rp.PermissionCode)).Select(rp => rp.RoleCode).Distinct().ToListAsync();
-        var piiHolders = await db.UserRoles.Where(ur => ur.OrgId == Org && ur.Status == "ACTIVE" && piiRoles.Contains(ur.RoleCode)).Select(ur => ur.UserKey).Distinct().CountAsync();
+        var piiRoles = await db.RolePermissions.AsNoTracking().Where(rp => rp.OrgId == Org && piiCodes.Contains(rp.PermissionCode)).Select(rp => rp.RoleCode).Distinct().ToListAsync();
+        var piiHolders = await db.UserRoles.AsNoTracking().Where(ur => ur.OrgId == Org && ur.Status == "ACTIVE" && piiRoles.Contains(ur.RoleCode)).Select(ur => ur.UserKey).Distinct().CountAsync();
 
         var cutoff30d = DateTime.UtcNow.AddDays(-30);
-        var dormantUsers = await db.IdentityUsers.CountAsync(u => u.OrgId == Org && u.Status == "ACTIVE" && u.LastLoginUtc != null && u.LastLoginUtc < cutoff30d);
+        var dormantUsers = await db.IdentityUsers.AsNoTracking().CountAsync(u => u.OrgId == Org && u.Status == "ACTIVE" && u.LastLoginUtc != null && u.LastLoginUtc < cutoff30d);
 
-        var roleDistribution = await db.Roles.Where(r => r.OrgId == Org).OrderBy(r => r.Code)
+        var roleDistribution = await db.Roles.AsNoTracking().Where(r => r.OrgId == Org).OrderBy(r => r.Code)
             .Select(r => new
             {
                 r.Code,
@@ -2298,7 +2298,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
             }).ToListAsync();
 
         var campaigns = await ListReviewCampaignsAsync();
-        var jitByStatus = await db.AccessRequests.Where(x => x.OrgId == Org)
+        var jitByStatus = await db.AccessRequests.AsNoTracking().Where(x => x.OrgId == Org)
             .GroupBy(x => x.Status)
             .Select(g => new { status = g.Key, count = g.Count() })
             .ToListAsync();
@@ -2311,9 +2311,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         };
 
         // Zero-Trust & SoD Risk Heatmap by OrgScopeUnit
-        var scopeUnits = await db.OrgScopeUnits.Where(u => u.OrgId == Org && u.IsActive).OrderBy(u => u.MaterializedPath).ToListAsync();
-        var activeAssigns = await db.UserRoles.Where(ur => ur.OrgId == Org && ur.Status == "ACTIVE").ToListAsync();
-        var idUsers = await db.IdentityUsers.Where(u => u.OrgId == Org).ToListAsync();
+        var scopeUnits = await db.OrgScopeUnits.AsNoTracking().Where(u => u.OrgId == Org && u.IsActive).OrderBy(u => u.MaterializedPath).ToListAsync();
+        var activeAssigns = await db.UserRoles.AsNoTracking().Where(ur => ur.OrgId == Org && ur.Status == "ACTIVE").ToListAsync();
+        var idUsers = await db.IdentityUsers.AsNoTracking().Where(u => u.OrgId == Org).ToListAsync();
         var idUserDept = idUsers.ToDictionary(u => u.UserKey, u => u.DepartmentUnitCode ?? "COMP_VN", StringComparer.OrdinalIgnoreCase);
 
         var sodRiskHeatmap = scopeUnits.Select(unit =>
@@ -2342,9 +2342,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant) : IRbacS
         double piiClassifiedPct = perms.Count == 0 ? 100.0 : Math.Round(classifiedPermsCount * 100.0 / perms.Count, 1);
         var activeUsers = idUsers.Where(u => u.Status == "ACTIVE").ToList();
         double mfaCoveragePct = activeUsers.Count == 0 ? 100.0 : Math.Round(activeUsers.Count(u => u.MfaEnabled) * 100.0 / activeUsers.Count, 1);
-        var activeAbacCount = await db.AbacPolicyRules.CountAsync(a => a.OrgId == Org && a.IsActive);
+        var activeAbacCount = await db.AbacPolicyRules.AsNoTracking().CountAsync(a => a.OrgId == Org && a.IsActive);
 
-        var bgAll = await db.BreakGlassSessions.Where(b => b.OrgId == Org).ToListAsync();
+        var bgAll = await db.BreakGlassSessions.AsNoTracking().Where(b => b.OrgId == Org).ToListAsync();
         var bgClosedTotal = bgAll.Count(b => b.Status is "AUDITED_CLOSED" or "VIOLATION_FLAGGED" or "POST_REVIEW_PENDING");
         double bgPostReviewPct = bgClosedTotal == 0 ? 100.0 : Math.Round(bgAll.Count(b => b.Status == "AUDITED_CLOSED") * 100.0 / bgClosedTotal, 1);
         double overallZeroTrust = Math.Round((bi.LeastPrivilegeCoveragePct * 0.35 + piiClassifiedPct * 0.25 + mfaCoveragePct * 0.25 + bgPostReviewPct * 0.15), 1);

@@ -495,7 +495,7 @@ app.MapGet("/api/v1/reports/bi", async (IRbacService svc) =>
 // ===== Orgs / Tenants (Masked Keys + Mandatory Auth on /api/orgs/register) =====
 app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
 {
-    var orgs = await db.Orgs.OrderBy(o => o.CreatedAt).ToListAsync();
+    var orgs = await db.Orgs.AsNoTracking().OrderBy(o => o.CreatedAt).ToListAsync();
     var items = orgs.Select(o => new
     {
         o.Id,

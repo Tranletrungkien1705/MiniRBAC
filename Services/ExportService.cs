@@ -26,7 +26,11 @@ internal sealed class UnicodeFontResolver : IFontResolver
         lock (LockObj)
         {
             if (_registered) return;
-            try { GlobalFontSettings.FontResolver = Instance; } catch (InvalidOperationException) { }
+            try { GlobalFontSettings.FontResolver = Instance; }
+            catch (InvalidOperationException ex)
+            {
+                Console.Error.WriteLine($"[MiniRBAC] UnicodeFontResolver.EnsureRegistered: {ex.Message}");
+            }
             _registered = true;
         }
     }
@@ -74,12 +78,12 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
     public async Task<(string FileName, byte[] Content)> ExportRbacExcelAsync(CancellationToken ct = default)
     {
         var orgName = await db.Orgs.Where(o => o.Id == Org).Select(o => o.Name).FirstOrDefaultAsync(ct) ?? "MiniRBAC";
-        var roles = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code).ToListAsync(ct);
-        var perms = await db.Permissions.Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code).ToListAsync(ct);
-        var grants = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync(ct);
-        var assignments = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync(ct);
-        var sodRules = await db.SodConflictRules.Where(x => x.OrgId == Org && x.IsActive).ToListAsync(ct);
-        var requests = await db.AccessRequests.Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).ToListAsync(ct);
+        var roles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Code).ToListAsync(ct);
+        var perms = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code).ToListAsync(ct);
+        var grants = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync(ct);
+        var assignments = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync(ct);
+        var sodRules = await db.SodConflictRules.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync(ct);
+        var requests = await db.AccessRequests.AsNoTracking().Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).ToListAsync(ct);
 
         var grantSet = grants
             .Select(g => $"{g.RoleCode}::{g.PermissionCode}")
@@ -292,9 +296,9 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         }
 
         // Sheet 6: Break-Glass Khẩn cấp & SoD Risk Heatmap theo Đơn vị
-        var breakGlassList = await db.BreakGlassSessions.Where(b => b.OrgId == Org).OrderByDescending(b => b.Id).ToListAsync(ct);
-        var scopeUnits = await db.OrgScopeUnits.Where(u => u.OrgId == Org && u.IsActive).OrderBy(u => u.MaterializedPath).ToListAsync(ct);
-        var idUsers = await db.IdentityUsers.Where(u => u.OrgId == Org).ToListAsync(ct);
+        var breakGlassList = await db.BreakGlassSessions.AsNoTracking().Where(b => b.OrgId == Org).OrderByDescending(b => b.Id).ToListAsync(ct);
+        var scopeUnits = await db.OrgScopeUnits.AsNoTracking().Where(u => u.OrgId == Org && u.IsActive).OrderBy(u => u.MaterializedPath).ToListAsync(ct);
+        var idUsers = await db.IdentityUsers.AsNoTracking().Where(u => u.OrgId == Org).ToListAsync(ct);
         var idDepts = idUsers.ToDictionary(u => u.UserKey, u => u.DepartmentUnitCode ?? "COMP_VN", StringComparer.OrdinalIgnoreCase);
 
         var wsBg = wb.Worksheets.Add("Break-Glass & Heatmap");
@@ -379,15 +383,15 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         UnicodeFontResolver.EnsureRegistered();
 
         var orgName = await db.Orgs.Where(o => o.Id == Org).Select(o => o.Name).FirstOrDefaultAsync(ct) ?? "MiniRBAC";
-        var roles = await db.Roles.Where(x => x.OrgId == Org).OrderBy(x => x.Code).ToListAsync(ct);
-        var perms = await db.Permissions.Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code).ToListAsync(ct);
-        var grants = await db.RolePermissions.Where(x => x.OrgId == Org).ToListAsync(ct);
-        var assignments = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync(ct);
-        var sodRules = await db.SodConflictRules.Where(x => x.OrgId == Org && x.IsActive).ToListAsync(ct);
-        var recentAudits = await db.AuditLogs.Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).Take(30).ToListAsync(ct);
+        var roles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Code).ToListAsync(ct);
+        var perms = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).OrderBy(x => x.Module).ThenBy(x => x.Code).ToListAsync(ct);
+        var grants = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync(ct);
+        var assignments = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync(ct);
+        var sodRules = await db.SodConflictRules.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync(ct);
+        var recentAudits = await db.AuditLogs.AsNoTracking().Where(x => x.OrgId == Org).OrderByDescending(x => x.Id).Take(30).ToListAsync(ct);
 
-        int allowChecks = await db.AuditLogs.CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == true, ct);
-        int denyChecks = await db.AuditLogs.CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == false, ct);
+        int allowChecks = await db.AuditLogs.AsNoTracking().CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == true, ct);
+        int denyChecks = await db.AuditLogs.AsNoTracking().CountAsync(x => x.OrgId == Org && x.Action == "CHECK" && x.Allowed == false, ct);
 
         var grantSet = grants
             .Select(g => $"{g.RoleCode}::{g.PermissionCode}")
@@ -501,7 +505,7 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         );
 
         // Section 5: Break-Glass Emergency Elevation Summary
-        var breakGlassRows = await db.BreakGlassSessions.Where(b => b.OrgId == Org).OrderByDescending(b => b.Id).Take(20).ToListAsync(ct);
+        var breakGlassRows = await db.BreakGlassSessions.AsNoTracking().Where(b => b.OrgId == Org).OrderByDescending(b => b.Id).Take(20).ToListAsync(ct);
         writer.DrawSectionTitle($"5. Giám sát Phiên Khẩn cấp Break-Glass ({breakGlassRows.Count} phiên)");
         writer.DrawTable(
             new[] { ("Mã phiên", 95.0), ("Nhân sự", 145.0), ("Vai trò", 90.0), ("Ticket", 75.0), ("L1 / L2 Duyệt", 165.0), ("Trạng thái", 105.0), ("Hậu kiểm", 65.0) },
@@ -533,7 +537,7 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         if (camp is null) return null;
 
         var orgName = await db.Orgs.Where(o => o.Id == Org).Select(o => o.Name).FirstOrDefaultAsync(ct) ?? "MiniRBAC";
-        var items = await db.AccessReviewItems.Where(i => i.OrgId == Org && i.CampaignId == campaignId)
+        var items = await db.AccessReviewItems.AsNoTracking().Where(i => i.OrgId == Org && i.CampaignId == campaignId)
             .OrderBy(i => i.UserKey).ThenBy(i => i.RoleCode).ToListAsync(ct);
 
         int decided = items.Count(i => i.Decision != "PENDING");

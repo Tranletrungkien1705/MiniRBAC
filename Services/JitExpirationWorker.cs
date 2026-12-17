@@ -25,7 +25,7 @@ public sealed class JitExpirationWorker(
                 var tc = scope.ServiceProvider.GetRequiredService<ITenantContext>();
                 var rbac = scope.ServiceProvider.GetRequiredService<IRbacService>();
 
-                var orgIds = await db.Orgs.Select(o => o.Id).ToListAsync(stoppingToken);
+                var orgIds = await db.Orgs.AsNoTracking().Select(o => o.Id).ToListAsync(stoppingToken);
                 int totalExpired = 0;
                 foreach (var oid in orgIds)
                 {
