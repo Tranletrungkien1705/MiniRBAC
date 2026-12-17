@@ -103,7 +103,11 @@ export function DashboardPage({ onNotify }) {
         count: pendingJit,
         countLabel: 'chờ duyệt',
         status: pendingJit > 0 ? 'warn' : 'ok',
-        route: '/access-requests'
+        route: '/access-requests',
+        passLabel: 'Phê duyệt JIT',
+        passRoute: '/masters/assignments',
+        failLabel: 'Xử lý SoD',
+        failRoute: '/sod-detector'
       },
       {
         id: 'b4-jit',
@@ -115,7 +119,11 @@ export function DashboardPage({ onNotify }) {
         count: d.activeJitGrants ?? 0,
         countLabel: 'JIT mở',
         status: 'ok',
-        route: '/masters/assignments'
+        route: '/masters/assignments',
+        passLabel: 'Mô phỏng PDP',
+        passRoute: '/policy-evaluator',
+        failLabel: 'Rà soát Định kỳ',
+        failRoute: '/recertification'
       },
       {
         id: 'b5-breakglass',
@@ -126,7 +134,11 @@ export function DashboardPage({ onNotify }) {
         role: 'CISO',
         countLabel: 'SLA 24h',
         status: 'warn',
-        route: '/break-glass'
+        route: '/break-glass',
+        passLabel: 'Hậu kiểm Audit',
+        passRoute: '/audit-logs',
+        failLabel: 'Rà soát SoD',
+        failRoute: '/sod-detector'
       },
       {
         id: 'b6-pdp',
@@ -139,7 +151,11 @@ export function DashboardPage({ onNotify }) {
         count: (Number(d.allowChecks || 0) + Number(d.denyChecks || 0)),
         countLabel: 'lượt PDP',
         status: 'ok',
-        route: '/policy-evaluator'
+        route: '/policy-evaluator',
+        passLabel: 'Báo cáo Rủi ro',
+        passRoute: '/reports',
+        failLabel: 'Chính sách ABAC',
+        failRoute: '/masters/abac-policies'
       },
       {
         id: 'b7-sod',
