@@ -1917,7 +1917,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
 
         var roles = await db.Roles.Where(r => r.OrgId == Org).ToDictionaryAsync(r => r.Code, r => r.RiskLevel, StringComparer.OrdinalIgnoreCase);
         var sodUsers = (await DetectOrgSodViolationsListAsync()).Select(v => v.UserKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var activeAssigns = await db.UserRoles.Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
+        var activeAssigns = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
 
         foreach (var ur in activeAssigns)
         {
