@@ -19,6 +19,12 @@ public static class SecurityUtil
         return $"{s[..6]}****{s[^4..]}";
     }
 
+    public static DateTime TruncateToMicroseconds(DateTime dt)
+    {
+        var utc = dt.Kind == DateTimeKind.Utc ? dt : dt.ToUniversalTime();
+        return new DateTime(utc.Ticks - (utc.Ticks % TimeSpan.TicksPerMicrosecond), DateTimeKind.Utc);
+    }
+
     public static string ComputeAuditEntryHash(
         string? prevHash,
         Guid orgId,
@@ -29,7 +35,8 @@ public static class SecurityUtil
         bool? allowed,
         DateTime createdAt)
     {
-        var payload = $"{prevHash ?? "GENESIS"}|{orgId:N}|{action}|{actor}|{target}|{detail ?? ""}|{(allowed.HasValue ? (allowed.Value ? "1" : "0") : "N")}|{createdAt.ToUniversalTime():O}";
+        var ts = TruncateToMicroseconds(createdAt);
+        var payload = $"{prevHash ?? "GENESIS"}|{orgId:N}|{action}|{actor}|{target}|{detail ?? ""}|{(allowed.HasValue ? (allowed.Value ? "1" : "0") : "N")}|{ts:O}";
         return Sha256Hex(payload);
     }
 }

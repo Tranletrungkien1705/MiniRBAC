@@ -7,11 +7,11 @@ export function setUnauthorizedHandler(fn) {
 export async function apiFetch(url, options = {}) {
   const res = await fetch(url, {
     credentials: 'include',
+    ...options,
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {})
-    },
-    ...options
+    }
   });
   const text = await res.text();
   let data = null;

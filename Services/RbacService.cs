@@ -270,13 +270,13 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     private void AddAudit(string action, string? actor, string target, string? detail = null, bool? allowed = null, string? appCode = "MINIRBAC")
     {
         var act = string.IsNullOrWhiteSpace(actor) ? "system" : actor.Trim();
-        var ts = DateTime.UtcNow;
-        var prevHash = db.AuditLogs.Local
-            .Where(a => a.OrgId == Org)
-            .OrderByDescending(a => a.CreatedAt)
-            .Select(a => a.EntryHash)
-            .FirstOrDefault()
-            ?? db.AuditLogs.Where(a => a.OrgId == Org)
+        var ts = SecurityUtil.TruncateToMicroseconds(DateTime.UtcNow);
+        var prevHash = db.ChangeTracker.Entries<RbacAuditLog>()
+            .Where(e => e.State == EntityState.Added && e.Entity.OrgId == Org)
+            .Select(e => e.Entity.EntryHash)
+            .LastOrDefault()
+            ?? db.AuditLogs.AsNoTracking()
+                .Where(a => a.OrgId == Org)
                 .OrderByDescending(a => a.Id)
                 .Select(a => a.EntryHash)
                 .FirstOrDefault();
@@ -1792,30 +1792,19 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             .ToListAsync();
 
         int count = 0;
+        var expiredUserRoleIds = new HashSet<long>();
         foreach (var req in expiredReqs)
         {
             req.Status = "AutoRevoked";
             req.RevokedAtUtc = now;
             var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode && x.Status == "ACTIVE");
-            if (ur != null)
+            if (ur != null && expiredUserRoleIds.Add(ur.Id))
             {
                 ur.Status = "EXPIRED";
                 ur.RevokedAtUtc = now;
                 ur.RevokedBy = "jit-expiration-worker";
             }
             AddAudit("JIT.AUTO_EXPIRED", "jit-worker", $"{req.TargetUserKey} ✕ {req.RoleCode}", $"Hết hạn JIT tự động cho phiếu {req.RequestNo}", false);
-            count++;
-        }
-
-        var expiredDirect = await db.UserRoles
-            .Where(x => x.OrgId == Org && x.Status == "ACTIVE" && x.ValidToUtc != null && x.ValidToUtc <= now)
-            .ToListAsync();
-        foreach (var ur in expiredDirect)
-        {
-            ur.Status = "EXPIRED";
-            ur.RevokedAtUtc = now;
-            ur.RevokedBy = "jit-expiration-worker";
-            AddAudit("JIT.ASSIGNMENT_EXPIRED", "jit-worker", $"{ur.UserKey} ✕ {ur.RoleCode}", "Hết hạn thời gian gán vai trò JIT", false);
             count++;
         }
 
@@ -1827,13 +1816,26 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             bg.Status = "POST_REVIEW_PENDING";
             bg.ClosedAtUtc = now;
             var bgUr = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode && x.Status == "ACTIVE" && x.AssignmentSource == "BREAK_GLASS");
-            if (bgUr != null)
+            if (bgUr != null && expiredUserRoleIds.Add(bgUr.Id))
             {
                 bgUr.Status = "EXPIRED";
                 bgUr.RevokedAtUtc = now;
                 bgUr.RevokedBy = "breakglass-auto-expire";
             }
             AddAudit("BREAK_GLASS.AUTO_EXPIRED", "jit-worker", $"{bg.SessionNo} ({bg.UserKey} ✕ {bg.RoleCode})", "Hết hạn phiên khẩn cấp Break-Glass, chờ hậu kiểm bắt buộc", false);
+            count++;
+        }
+
+        var expiredDirect = await db.UserRoles
+            .Where(x => x.OrgId == Org && x.Status == "ACTIVE" && x.ValidToUtc != null && x.ValidToUtc <= now && x.AssignmentSource != "BREAK_GLASS")
+            .ToListAsync();
+        foreach (var ur in expiredDirect)
+        {
+            if (ur.Status != "ACTIVE" || !expiredUserRoleIds.Add(ur.Id)) continue;
+            ur.Status = "EXPIRED";
+            ur.RevokedAtUtc = now;
+            ur.RevokedBy = "jit-expiration-worker";
+            AddAudit("JIT.ASSIGNMENT_EXPIRED", "jit-worker", $"{ur.UserKey} ✕ {ur.RoleCode}", "Hết hạn thời gian gán vai trò JIT", false);
             count++;
         }
 
@@ -2052,6 +2054,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
 
     public async Task<object> UpsertOrgAsync(Guid? id, OrgUpsertDto dto, string? actor = null)
     {
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            throw new ArgumentException("Cần tên tổ chức.", nameof(dto));
+
         Org? org = id.HasValue ? await db.Orgs.FirstOrDefaultAsync(o => o.Id == id.Value) : null;
         var isNew = org is null;
         string? newPlaintextKey = null;

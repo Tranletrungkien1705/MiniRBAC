@@ -153,7 +153,9 @@ export function AccessRequestsPage({ onNotify }) {
   const runAction = async (id, action) => {
     let comment = '';
     if (action === 'REJECT') {
-      comment = window.prompt('Nhập lý do từ chối:') || 'Không đạt điều kiện nghiệp vụ';
+      const input = window.prompt('Nhập lý do từ chối:');
+      if (input === null) return;
+      comment = input.trim() || 'Không đạt điều kiện nghiệp vụ';
     }
     try {
       await apiFetch(`/api/v1/access-requests/${id}/action`, {

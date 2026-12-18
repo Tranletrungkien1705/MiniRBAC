@@ -373,8 +373,8 @@ app.MapPost("/api/v1/export/table.pdf", (RbacTableExportRequest req) =>
 }).RequireAuthorization();
 
 // ===== Master Data v1 APIs (Search + Pagination 15/25/50 + Full CRUD) =====
-app.MapGet("/api/v1/roles", async (string? q, string? risk, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListRolesPagedAsync(q, risk, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/roles", async (string? q, string? risk, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListRolesPagedAsync(q, risk, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/roles", async (RoleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
 {
     if (string.IsNullOrWhiteSpace(dto.Code)) return Results.BadRequest(new { error = "Cần mã vai trò." });
@@ -392,8 +392,8 @@ app.MapDelete("/api/v1/roles/{code}", async (string code, ClaimsPrincipal u, IRb
     return r is null ? Results.NotFound(new { error = "Không tìm thấy vai trò." }) : Results.Ok(r);
 }).RequireAuthorization();
 
-app.MapGet("/api/v1/permissions", async (string? q, string? module, string? dataClass, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListPermissionsPagedAsync(q, module, dataClass, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/permissions", async (string? q, string? module, string? dataClass, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListPermissionsPagedAsync(q, module, dataClass, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/permissions", async (PermissionUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.Code) ? Results.BadRequest(new { error = "Cần mã quyền." }) : Results.Ok(await svc.UpsertPermissionAsync(dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/permissions/{code}", async (string code, PermissionUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
@@ -404,8 +404,8 @@ app.MapDelete("/api/v1/permissions/{code}", async (string code, ClaimsPrincipal 
     return r is null ? Results.NotFound(new { error = "Không tìm thấy quyền." }) : Results.Ok(r);
 }).RequireAuthorization();
 
-app.MapGet("/api/v1/scopes", async (string? q, string? unitType, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListScopesAsync(q, unitType, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/scopes", async (string? q, string? unitType, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListScopesAsync(q, unitType, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/scopes", async (ScopeUnitUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.UnitCode) ? Results.BadRequest(new { error = "Cần mã đơn vị." }) : Results.Ok(await svc.UpsertScopeAsync(dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/scopes/{unitCode}", async (string unitCode, ScopeUnitUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
@@ -416,8 +416,8 @@ app.MapDelete("/api/v1/scopes/{unitCode}", async (string unitCode, ClaimsPrincip
     return r is null ? Results.NotFound(new { error = "Không tìm thấy đơn vị." }) : Results.Ok(r);
 }).RequireAuthorization();
 
-app.MapGet("/api/v1/users-directory", async (string? q, string? status, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListDirectoryUsersAsync(q, status, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/users-directory", async (string? q, string? status, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListDirectoryUsersAsync(q, status, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/users-directory", async (IdentityUserUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.UserKey) ? Results.BadRequest(new { error = "Cần UserKey (email/sub)." }) : Results.Ok(await svc.UpsertDirectoryUserAsync(dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/users-directory/{userKey}", async (string userKey, IdentityUserUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
@@ -428,11 +428,11 @@ app.MapDelete("/api/v1/users-directory/{userKey}", async (string userKey, Claims
     return r is null ? Results.NotFound(new { error = "Không tìm thấy nhân sự." }) : Results.Ok(r);
 }).RequireAuthorization();
 
-app.MapGet("/api/v1/assignments", async (string? q, string? roleCode, string? status, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListAssignmentsPagedAsync(q, roleCode, status, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/assignments", async (string? q, string? roleCode, string? status, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAssignmentsPagedAsync(q, roleCode, status, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 
-app.MapGet("/api/v1/sod-rules", async (string? q, string? severity, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListSodRulesAsync(q, severity, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/sod-rules", async (string? q, string? severity, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListSodRulesAsync(q, severity, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/sod-rules", async (SodRuleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.RuleCode) ? Results.BadRequest(new { error = "Cần mã quy tắc SoD." }) : Results.Ok(await svc.UpsertSodRuleAsync(dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/sod-rules/{ruleCode}", async (string ruleCode, SodRuleUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
@@ -444,8 +444,8 @@ app.MapDelete("/api/v1/sod-rules/{ruleCode}", async (string ruleCode, ClaimsPrin
 }).RequireAuthorization();
 app.MapGet("/api/v1/sod-violations/scan", async (IRbacService svc) => Results.Ok(await svc.ScanSodViolationsAsync())).RequireAuthorization();
 
-app.MapGet("/api/v1/abac-policies", async (string? q, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListAbacPoliciesAsync(q, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/abac-policies", async (string? q, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAbacPoliciesAsync(q, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/abac-policies", async (AbacPolicyUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.PolicyCode) ? Results.BadRequest(new { error = "Cần PolicyCode." }) : Results.Ok(await svc.UpsertAbacPolicyAsync(dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/abac-policies/{policyCode}", async (string policyCode, AbacPolicyUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
@@ -457,8 +457,8 @@ app.MapDelete("/api/v1/abac-policies/{policyCode}", async (string policyCode, Cl
 }).RequireAuthorization();
 
 // ===== Access Requests & JIT Approval Workflow =====
-app.MapGet("/api/v1/access-requests", async (string? status, string? q, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListAccessRequestsAsync(status, q, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/access-requests", async (string? status, string? q, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAccessRequestsAsync(status, q, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/access-requests", async (AccessRequestCreateDto dto, ClaimsPrincipal u, IRbacService svc) =>
 {
     try { return Results.Ok(await svc.CreateAccessRequestAsync(dto, ActorOf(u))); }
@@ -501,8 +501,8 @@ app.MapGet("/api/v1/reviews/campaigns/{id:long}/evidence.pdf", async (long id, I
 }).RequireAuthorization();
 
 // ===== Break-Glass Emergency Elevation =====
-app.MapGet("/api/v1/break-glass", async (string? status, string? q, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListBreakGlassAsync(status, q, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/break-glass", async (string? status, string? q, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListBreakGlassAsync(status, q, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/break-glass", async (BreakGlassCreateDto dto, ClaimsPrincipal u, IRbacService svc) =>
 {
     try { return Results.Ok(await svc.RequestBreakGlassAsync(dto, ActorOf(u))); }
@@ -534,8 +534,8 @@ app.MapPost("/api/v1/break-glass/{id:long}/post-review", async (long id, BreakGl
 }).RequireAuthorization();
 
 // ===== Immutable Audit Logs & Integrity Verification =====
-app.MapGet("/api/v1/audit-logs", async (string? action, string? q, string? result, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListAuditLogsPagedAsync(action, q, result, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/audit-logs", async (string? action, string? q, string? result, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListAuditLogsPagedAsync(action, q, result, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapGet("/api/v1/audit-logs/verify-chain", async (IRbacService svc) =>
     Results.Ok(await svc.VerifyAuditChainAsync())).RequireAuthorization();
 
@@ -567,12 +567,12 @@ app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
     return Results.Ok(new { currentOrgId = tc.OrgId, items });
 }).RequireAuthorization();
 
-app.MapGet("/api/v1/orgs", async (string? q, int page, int pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListOrgsPagedAsync(q, page, pageSize))).RequireAuthorization();
+app.MapGet("/api/v1/orgs", async (string? q, int? page, int? pageSize, IRbacService svc) =>
+    Results.Ok(await svc.ListOrgsPagedAsync(q, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/orgs", async (OrgUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.Name) ? Results.BadRequest(new { error = "Cần tên tổ chức." }) : Results.Ok(await svc.UpsertOrgAsync(null, dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/orgs/{id:guid}", async (Guid id, OrgUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
-    Results.Ok(await svc.UpsertOrgAsync(id, dto, ActorOf(u)))).RequireAuthorization();
+    string.IsNullOrWhiteSpace(dto.Name) ? Results.BadRequest(new { error = "Cần tên tổ chức." }) : Results.Ok(await svc.UpsertOrgAsync(id, dto, ActorOf(u)))).RequireAuthorization();
 app.MapDelete("/api/v1/orgs/{id:guid}", async (Guid id, ClaimsPrincipal u, IRbacService svc) =>
 {
     try

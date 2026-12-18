@@ -617,7 +617,7 @@ public static class Seeder
             var key = action + "::" + target;
             if (!existingAudits.Contains(key))
             {
-                var ts = now.AddMinutes(-minsAgo);
+                var ts = SecurityUtil.TruncateToMicroseconds(now.AddMinutes(-minsAgo));
                 var entryHash = SecurityUtil.ComputeAuditEntryHash(prevHash, orgId, action, actor, target, detail, allowed, ts);
                 db.AuditLogs.Add(new RbacAuditLog
                 {
