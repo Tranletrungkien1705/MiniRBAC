@@ -158,7 +158,7 @@ const MASTER_CONFIGS = {
     ]
   },
   sodRules: {
-    title: 'Master Quy tắc Xung đột Quyền SoD (Segregation of Duties)',
+    title: 'Danh mục Quy tắc Xung đột Quyền (Kiểm soát Chéo)',
     listUrl: '/api/v1/sod-rules',
     createUrl: '/api/v1/sod-rules',
     updateUrl: (row) => `/api/v1/sod-rules/${encodeURIComponent(row.ruleCode)}`,
@@ -166,21 +166,21 @@ const MASTER_CONFIGS = {
     idField: 'ruleCode',
     searchPlaceholder: 'Tìm mã quy tắc, tên, cặp quyền...',
     columns: [
-      { key: 'ruleCode', label: 'Mã SoD', mono: true, bold: true },
+      { key: 'ruleCode', label: 'Mã quy tắc', mono: true, bold: true },
       { key: 'ruleName', label: 'Tên quy tắc' },
-      { key: 'conflictType', label: 'Loại' },
-      { key: 'leftCode', label: 'Mã trái', mono: true },
-      { key: 'rightCode', label: 'Mã phải', mono: true },
+      { key: 'conflictType', label: 'Loại', badge: true },
+      { key: 'leftCode', label: 'Quyền 1', mono: true },
+      { key: 'rightCode', label: 'Quyền 2', mono: true },
       { key: 'severity', label: 'Mức độ', riskBadge: true },
-      { key: 'enforcementMode', label: 'Chế độ chặn', badge: true },
+      { key: 'enforcementMode', label: 'Chế độ kiểm soát', badge: true },
       { key: 'complianceRef', label: 'Tham chiếu' }
     ],
     fields: [
-      { key: 'ruleCode', label: 'Mã quy tắc (RuleCode)', required: true, lockOnEdit: true },
-      { key: 'ruleName', label: 'Tên quy tắc SoD', required: true },
+      { key: 'ruleCode', label: 'Mã quy tắc', required: true, lockOnEdit: true },
+      { key: 'ruleName', label: 'Tên quy tắc xung đột', required: true },
       { key: 'conflictType', label: 'Kiểu xung đột', type: 'select', options: ['PERM_PAIR', 'ROLE_PAIR'], defaultValue: 'PERM_PAIR' },
-      { key: 'leftCode', label: 'Quyền/Vai trò 1 (LeftCode)', required: true },
-      { key: 'rightCode', label: 'Quyền/Vai trò 2 (RightCode)', required: true },
+      { key: 'leftCode', label: 'Mã quyền / vai trò 1', required: true },
+      { key: 'rightCode', label: 'Mã quyền / vai trò 2', required: true },
       { key: 'severity', label: 'Mức độ nghiêm trọng', type: 'select', options: ['CRITICAL', 'HIGH', 'MEDIUM'], defaultValue: 'CRITICAL' },
       { key: 'enforcementMode', label: 'Chế độ kiểm soát', type: 'select', options: ['HARD_BLOCK', 'REQUIRE_MITIGATION', 'WARN_ONLY'], defaultValue: 'HARD_BLOCK' },
       { key: 'complianceRef', label: 'Chuẩn tham chiếu', defaultValue: 'VAS / ISO27001' },
@@ -258,6 +258,36 @@ const MASTER_CONFIGS = {
   }
 };
 
+const VI_ENUM_LABELS = {
+  PERM_PAIR: 'Cặp quyền xung đột',
+  ROLE_PAIR: 'Cặp vai trò xung đột',
+  HARD_BLOCK: 'Chặn cứng',
+  REQUIRE_MITIGATION: 'Bắt buộc giải trình',
+  WARN_ONLY: 'Chỉ cảnh báo',
+  CRITICAL: 'Nghiêm trọng',
+  HIGH: 'Cao',
+  MEDIUM: 'Trung bình',
+  LOW: 'Thấp',
+  ALLOW: 'Cho phép',
+  DENY: 'Từ chối',
+  ACTIVE: 'Đang hoạt động',
+  TRIAL: 'Dùng thử',
+  SUSPENDED: 'Tạm ngưng',
+  OFFBOARDED: 'Đã nghỉ việc',
+  ON_LEAVE: 'Đang nghỉ phép',
+  REVOKED: 'Đã thu hồi',
+  EXPIRED: 'Hết hạn',
+  SENSITIVE_PII: 'Dữ liệu cá nhân nhạy cảm',
+  BASIC_PII: 'Dữ liệu cá nhân cơ bản',
+  FINANCIAL_CRITICAL: 'Trọng yếu tài chính',
+};
+
+function viEnum(val) {
+  if (val === null || val === undefined || val === '') return '—';
+  const k = String(val).trim();
+  return VI_ENUM_LABELS[k.toUpperCase()] || k;
+}
+
 function isIn(val, list) {
   return list.includes(val);
 }
@@ -280,9 +310,9 @@ function formatCellValue(col, row) {
         : isIn(s, ['ACTIVE', 'ALLOW', 'LOW'])
           ? 'badge-green'
           : 'badge-blue';
-    return <span className={`badge ${cls}`}>{v || '—'}</span>;
+    return <span className={`badge ${cls}`}>{viEnum(v)}</span>;
   }
-  if (col.badge) return <span className="badge badge-blue">{v || '—'}</span>;
+  if (col.badge) return <span className="badge badge-blue">{viEnum(v)}</span>;
   return v !== null && v !== undefined && v !== '' ? String(v) : '—';
 }
 
@@ -292,6 +322,7 @@ function formatExportValue(col, row) {
   if (col.arrayBadge) return Array.isArray(v) && v.length > 0 ? v.join(', ') : '—';
   if (col.money) return v != null ? `${Number(v).toLocaleString('vi-VN')} ₫` : '—';
   if (col.date) return v ? new Date(v).toLocaleString('vi-VN') : 'Vĩnh viễn';
+  if (col.riskBadge || col.badge) return viEnum(v);
   return v !== null && v !== undefined && v !== '' ? String(v) : '—';
 }
 
@@ -527,9 +558,9 @@ export function MasterCrudPage({ type, onNotify, onOrgsChanged }) {
                           onChange={(e) => setFormState({ ...formState, [f.key]: e.target.value })}
                         >
                           {f.options.length === 0 && <option value="">— Không có lựa chọn —</option>}
-                          {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                          {f.options.map((o) => <option key={o} value={o}>{viEnum(o)}</option>)}
                           {formState[f.key] && !f.options.includes(formState[f.key]) && (
-                            <option value={formState[f.key]}>{formState[f.key]}</option>
+                            <option value={formState[f.key]}>{viEnum(formState[f.key])}</option>
                           )}
                         </select>
                       </>
