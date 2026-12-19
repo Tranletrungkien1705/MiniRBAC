@@ -1691,8 +1691,8 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
 
     public async Task<object> CreateAccessRequestAsync(AccessRequestCreateDto dto, string requester)
     {
-        var targetUser = dto.TargetUserKey.Trim();
-        var roleCode = dto.RoleCode.Trim().ToUpperInvariant();
+        var targetUser = (dto.TargetUserKey ?? "").Trim();
+        var roleCode = (dto.RoleCode ?? "").Trim().ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(targetUser)) throw new ArgumentException("Cần TargetUserKey.");
         if (!await db.Roles.AnyAsync(x => x.OrgId == Org && x.Code == roleCode))
             throw new ArgumentException($"Vai trò '{roleCode}' không tồn tại.");
@@ -1950,13 +1950,14 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     {
         var now = DateTime.UtcNow;
         var seq = await db.AccessReviewCampaigns.AsNoTracking().CountAsync(x => x.OrgId == Org) + 1;
-        var code = string.IsNullOrWhiteSpace(dto.Code) ? $"REC-{dto.Quarter.Trim().ToUpperInvariant()}-{seq:D2}" : dto.Code.Trim().ToUpperInvariant();
+        var quarter = string.IsNullOrWhiteSpace(dto.Quarter) ? "Q4-2026" : dto.Quarter.Trim().ToUpperInvariant();
+        var code = string.IsNullOrWhiteSpace(dto.Code) ? $"REC-{quarter}-{seq:D2}" : dto.Code.Trim().ToUpperInvariant();
         var camp = new AccessReviewCampaign
         {
             OrgId = Org,
             Code = code,
             Name = dto.Name.Trim(),
-            Quarter = string.IsNullOrWhiteSpace(dto.Quarter) ? "Q4-2026" : dto.Quarter.Trim().ToUpperInvariant(),
+            Quarter = quarter,
             ScopeFilter = dto.ScopeFilter ?? "Tất cả quyền đang hoạt động",
             Status = "IN_PROGRESS",
             DueDateUtc = now.AddDays(Math.Clamp(dto.DueDays, 1, 90)),
