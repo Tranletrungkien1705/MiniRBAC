@@ -70,6 +70,17 @@ export function AccessRequestsPage({ onNotify }) {
     return m;
   }, [roles]);
 
+  const rolesMap = useMemo(() => {
+    const m = {};
+    for (const r of roles) {
+      if (r?.code) {
+        m[r.code] = r;
+        m[String(r.code).toUpperCase()] = r;
+      }
+    }
+    return m;
+  }, [roles]);
+
   const scopeNameMap = useMemo(() => {
     const m = {};
     for (const s of scopes) m[s.unitCode] = s.unitName || s.unitCode;
@@ -92,7 +103,7 @@ export function AccessRequestsPage({ onNotify }) {
         rq.requestNo, userNameMap[rq.targetUserKey] || rq.targetUserKey, roleNameMap[rq.roleCode] || rq.roleCode,
         rq.scopeUnitCode ? (scopeNameMap[rq.scopeUnitCode] || rq.scopeUnitCode) : 'Toàn hệ thống',
         rq.durationHours ? `${rq.durationHours} giờ` : 'Vĩnh viễn',
-        rq.sodConflictSummary ? `${translateSeverity(rq.sodSeverity)}: ${translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap: roleNameMap })}` : 'Sạch xung đột',
+        rq.sodConflictSummary ? `${translateSeverity(rq.sodSeverity)}: ${translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap })}` : 'Sạch xung đột',
         translateJitStatus(rq.status), rq.expiresAtUtc ? new Date(rq.expiresAtUtc).toLocaleString('vi-VN') : '—', rq.businessReason || ''
       ]),
       'yeu-cau-truy-cap-jit',
@@ -106,13 +117,13 @@ export function AccessRequestsPage({ onNotify }) {
         rq.requestNo, userNameMap[rq.targetUserKey] || rq.targetUserKey,
         `${roleNameMap[rq.roleCode] || rq.roleCode} (${rq.scopeUnitCode ? (scopeNameMap[rq.scopeUnitCode] || rq.scopeUnitCode) : 'Toàn hệ thống'})`,
         rq.durationHours ? `${rq.durationHours}h` : 'Vĩnh viễn',
-        rq.sodConflictSummary ? `${translateSeverity(rq.sodSeverity)}: ${translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap: roleNameMap })}` : 'Sạch xung đột',
+        rq.sodConflictSummary ? `${translateSeverity(rq.sodSeverity)}: ${translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap })}` : 'Sạch xung đột',
         translateJitStatus(rq.status), rq.businessReason || ''
       ]),
       true,
       'yeu-cau-truy-cap-jit'
     )
-  }, [data]);
+  }, [data, roleNameMap, rolesMap, scopeNameMap, userNameMap]);
 
   useEffect(() => {
     Promise.all([
@@ -253,7 +264,7 @@ export function AccessRequestsPage({ onNotify }) {
                     <span className={`badge ${STATUS_BADGE[rq.status] || 'badge-slate'}`}>{translateJitStatus(rq.status)}</span>
                   </div>
                   {rq.sodConflictSummary
-                    ? <span className={`badge ${rq.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>{translateSeverity(rq.sodSeverity)}: {translateSodSummaryEntry(rq.sodConflictSummary)}</span>
+                    ? <span className={`badge ${rq.sodSeverity === 'CRITICAL' ? 'badge-red' : 'badge-amber'}`}>{translateSeverity(rq.sodSeverity)}: {translateSodSummaryEntry(rq.sodConflictSummary, { rolesMap })}</span>
                     : <span className="badge badge-green">Không có xung đột</span>}
                 </td>
                 <td onClick={(e) => e.stopPropagation()}>

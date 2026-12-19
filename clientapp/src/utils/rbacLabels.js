@@ -319,8 +319,12 @@ export function translateSodSummaryEntry(entry, { rulesMap = {}, permsMap = {}, 
   const rightCode = m[4].trim().toUpperCase();
   const rule = rulesMap[ruleKey];
   const ruleTitle = rule?.ruleName || m[2].trim();
-  const leftLabel = rule?.leftName || rolesMap[leftCode]?.name || permsMap[leftCode]?.name || m[3].trim();
-  const rightLabel = rule?.rightName || rolesMap[rightCode]?.name || permsMap[rightCode]?.name || m[4].trim();
+  const resolveMapLabel = (mapObj, code) => {
+    const val = mapObj?.[code];
+    return typeof val === 'string' ? val : val?.name;
+  };
+  const leftLabel = rule?.leftName || resolveMapLabel(rolesMap, leftCode) || resolveMapLabel(permsMap, leftCode) || m[3].trim();
+  const rightLabel = rule?.rightName || resolveMapLabel(rolesMap, rightCode) || resolveMapLabel(permsMap, rightCode) || m[4].trim();
   return `[${sevVi}] ${ruleTitle}: ${leftLabel} xung đột với ${rightLabel}`;
 }
 

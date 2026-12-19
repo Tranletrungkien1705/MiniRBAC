@@ -2188,11 +2188,36 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
 
     private async Task<BiMetricsSnapshot> ComputeBiMetricsAsync(List<SodViolationDto> sodViolations)
     {
-        var activeAssignments = await db.UserRoles.AsNoTracking().Where(x => x.OrgId == Org && x.Status == "ACTIVE").ToListAsync();
-        var roles = await db.Roles.Where(x => x.OrgId == Org).ToDictionaryAsync(r => r.Code, r => r, StringComparer.OrdinalIgnoreCase);
+        var now = DateTime.UtcNow;
+        var activeAssignments = (await db.UserRoles.AsNoTracking()
+            .Where(x => x.OrgId == Org && x.Status == "ACTIVE")
+            .ToListAsync())
+            .Where(x => (!x.ValidFromUtc.HasValue || x.ValidFromUtc.Value <= now)
+                     && (!x.ValidToUtc.HasValue || x.ValidToUtc.Value > now))
+            .ToList();
+        var roles = await db.Roles.AsNoTracking().Where(x => x.OrgId == Org).ToDictionaryAsync(r => r.Code, r => r, StringComparer.OrdinalIgnoreCase);
+        var roleParentMap = roles.Values
+            .Where(r => r.IsActive)
+            .ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
         var rolePerms = await db.RolePermissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var perms = await db.Permissions.AsNoTracking().Where(x => x.OrgId == Org).ToListAsync();
         var totalPerms = Math.Max(1, perms.Count);
+
+        static HashSet<string> ExpandRoles(IEnumerable<string> directRoles, Dictionary<string, string?> parentMap)
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queue = new Queue<string>(directRoles.Select(r => r.Trim().ToUpperInvariant()));
+            while (queue.Count > 0)
+            {
+                var cur = queue.Dequeue();
+                if (!visited.Add(cur)) continue;
+                if (parentMap.TryGetValue(cur, out var parent) && !string.IsNullOrWhiteSpace(parent) && !visited.Contains(parent))
+                {
+                    if (visited.Count < 25) queue.Enqueue(parent.Trim().ToUpperInvariant());
+                }
+            }
+            return visited;
+        }
 
         var users = activeAssignments.GroupBy(a => a.UserKey, StringComparer.OrdinalIgnoreCase).ToList();
         var overPrivileged = new List<object>();
@@ -2201,9 +2226,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         foreach (var ug in users)
         {
             var userRoles = ug.Select(x => x.RoleCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var effPermsCount = rolePerms.Where(rp => userRoles.Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase))
+            var effectiveRoles = ExpandRoles(userRoles, roleParentMap);
+            var effPermsCount = rolePerms.Where(rp => effectiveRoles.Contains(rp.RoleCode))
                 .Select(rp => rp.PermissionCode).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            var hasCrit = userRoles.Any(rc => roles.TryGetValue(rc, out var r) && r.RiskLevel == "CRITICAL");
+            var hasCrit = effectiveRoles.Any(rc => roles.TryGetValue(rc, out var r) && r.RiskLevel == "CRITICAL");
             var hasSod = sodViolations.Any(v => string.Equals(v.UserKey, ug.Key, StringComparison.OrdinalIgnoreCase));
 
             bool isOver = effPermsCount > Math.Max(12, totalPerms / 2) || userRoles.Count >= 3 || (hasSod && hasCrit);
