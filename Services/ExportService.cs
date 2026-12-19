@@ -1,6 +1,7 @@
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using MiniRBAC.Data;
+using MiniRBAC.Models;
 using PdfSharpCore.Drawing;
 using PdfSharpCore.Fonts;
 using PdfSharpCore.Pdf;
@@ -75,6 +76,40 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
 {
     private Guid Org => tenant.OrgId;
 
+    private static HashSet<string> ExpandRoles(IEnumerable<string> directRoles, IReadOnlyDictionary<string, string?> roleParentMap)
+    {
+        var effRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>(directRoles.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim().ToUpperInvariant()));
+        while (queue.Count > 0)
+        {
+            var cur = queue.Dequeue();
+            if (!effRoles.Add(cur)) continue;
+            if (roleParentMap.TryGetValue(cur, out var parent) && !string.IsNullOrWhiteSpace(parent) && effRoles.Count < 25)
+                queue.Enqueue(parent.Trim().ToUpperInvariant());
+        }
+        return effRoles;
+    }
+
+    private static HashSet<string> ResolveEffectivePermissions(
+        IReadOnlySet<string> effectiveRoles,
+        IReadOnlyDictionary<string, HashSet<string>> permsByRole)
+    {
+        var effPerms = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in effectiveRoles)
+        {
+            if (permsByRole.TryGetValue(r, out var ps))
+            {
+                foreach (var p in ps) effPerms.Add(p);
+            }
+        }
+        return effPerms;
+    }
+
+    private static bool IsSodRuleTriggered(SodConflictRule rule, IReadOnlySet<string> effRoles, IReadOnlySet<string> effPerms) =>
+        string.Equals(rule.ConflictType, "ROLE_PAIR", StringComparison.OrdinalIgnoreCase)
+            ? effRoles.Contains(rule.LeftCode) && effRoles.Contains(rule.RightCode)
+            : effPerms.Contains(rule.LeftCode) && effPerms.Contains(rule.RightCode);
+
     public async Task<(string FileName, byte[] Content)> ExportRbacExcelAsync(CancellationToken ct = default)
     {
         var orgName = await db.Orgs.Where(o => o.Id == Org).Select(o => o.Name).FirstOrDefaultAsync(ct) ?? "MiniRBAC";
@@ -88,6 +123,15 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         var grantSet = grants
             .Select(g => $"{g.RoleCode}::{g.PermissionCode}")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var roleParentMap = roles
+            .Where(r => r.IsActive)
+            .ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
+        var permsByRole = grants
+            .GroupBy(rp => rp.RoleCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => x.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase);
 
         using var wb = new XLWorkbook();
 
@@ -225,10 +269,8 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             var g = userGroups[i];
             int row = i + 2;
             var userRoles = g.Select(x => x.RoleCode).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c).ToList();
-            var effPerms = grants
-                .Where(rp => userRoles.Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase))
-                .Select(rp => rp.PermissionCode)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            var effRoles = ExpandRoles(userRoles, roleParentMap);
+            var effPerms = ResolveEffectivePermissions(effRoles, permsByRole)
                 .OrderBy(c => c)
                 .ToList();
 
@@ -340,8 +382,17 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             cell.Style.Font.FontColor = XLColor.White;
             cell.Style.Font.Bold = true;
         }
-        var userPermCache = assignments.GroupBy(a => a.UserKey, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => grants.Where(rp => g.Select(x => x.RoleCode).Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase)).Select(rp => rp.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
+        var userEffCache = assignments
+            .GroupBy(a => a.UserKey, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var effRoles = ExpandRoles(g.Select(x => x.RoleCode), roleParentMap);
+                    var effPerms = ResolveEffectivePermissions(effRoles, permsByRole);
+                    return (EffRoles: effRoles, EffPerms: effPerms);
+                },
+                StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < scopeUnits.Count; i++)
         {
@@ -352,10 +403,10 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             int crit = 0, high = 0, med = 0;
             foreach (var uk in unitUsers)
             {
-                if (!userPermCache.TryGetValue(uk, out var pset)) continue;
+                if (!userEffCache.TryGetValue(uk, out var eff)) continue;
                 foreach (var rule in sodRules)
                 {
-                    if (pset.Contains(rule.LeftCode) && pset.Contains(rule.RightCode))
+                    if (IsSodRuleTriggered(rule, eff.EffRoles, eff.EffPerms))
                     {
                         if (rule.Severity == "CRITICAL") crit++;
                         else if (rule.Severity == "HIGH") high++;
@@ -396,6 +447,15 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
         var grantSet = grants
             .Select(g => $"{g.RoleCode}::{g.PermissionCode}")
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var roleParentMap = roles
+            .Where(r => r.IsActive)
+            .ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
+        var permsByRole = grants
+            .GroupBy(rp => rp.RoleCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(x => x.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase);
 
         var userGroups = assignments
             .GroupBy(a => a.UserKey)
@@ -403,9 +463,9 @@ public sealed class RbacExportService(AppDbContext db, ITenantContext tenant) : 
             .Select(g =>
             {
                 var rList = g.Select(x => x.RoleCode).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c).ToList();
-                var pSet = grants.Where(rp => rList.Contains(rp.RoleCode, StringComparer.OrdinalIgnoreCase))
-                    .Select(rp => rp.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var sodHit = sodRules.Any(s => pSet.Contains(s.LeftCode) && pSet.Contains(s.RightCode));
+                var effRoles = ExpandRoles(rList, roleParentMap);
+                var pSet = ResolveEffectivePermissions(effRoles, permsByRole);
+                var sodHit = sodRules.Any(s => IsSodRuleTriggered(s, effRoles, pSet));
                 return (UserKey: g.Key, Roles: rList, EffectivePermsCount: pSet.Count, HasSod: sodHit);
             })
             .ToList();

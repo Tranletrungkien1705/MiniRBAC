@@ -127,14 +127,16 @@ public class RbacServiceTests
             Assert.Equal("Provisioned", p.GetProperty("status").GetString());
             Assert.True(p.GetProperty("expiresAtUtc").ValueKind != JsonValueKind.Null);
 
-            var chkActive = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "PO.APPROVE", "test"));
+            var chkActive = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("khanh.bui@vinacore.vn", "PO.APPROVE", "SR_HANOI", HourVn: 10), "test"));
             Assert.True(chkActive.GetProperty("allowed").GetBoolean());
 
             // Simulate time passing beyond JIT expiration
             var expiredCount = await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(6));
             Assert.True(expiredCount >= 1);
 
-            var chkExpired = ToJson(await svc.CheckAsync("khanh.bui@vinacore.vn", "PO.APPROVE", "test"));
+            var chkExpired = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest("khanh.bui@vinacore.vn", "PO.APPROVE", "SR_HANOI", HourVn: 10), "test"));
             Assert.False(chkExpired.GetProperty("allowed").GetBoolean());
         }
     }
@@ -288,14 +290,14 @@ public class RbacServiceTests
             var l2 = ToJson(await svc.ApproveBreakGlassL2Async(bgId, new BreakGlassApproveDto("Security L2"), "admin@minisso.dev"));
             Assert.Equal("ACTIVE_EMERGENCY", l2.GetProperty("status").GetString());
 
-            var chkDuring = ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", HourVn: 10), "tester"));
+            var chkDuring = ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", "SR_HANOI", HourVn: 10), "tester"));
             Assert.True(chkDuring.GetProperty("allowed").GetBoolean());
 
             // Advance past expiry -> moves to POST_REVIEW_PENDING and revokes role
             var expired = await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(3));
             Assert.True(expired >= 1);
 
-            var chkAfter = ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", HourVn: 10), "tester"));
+            var chkAfter = ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("khanh.bui@vinacore.vn", "FINANCE.INVOICE.ISSUE", "SR_HANOI", HourVn: 10), "tester"));
             Assert.False(chkAfter.GetProperty("allowed").GetBoolean());
 
             // Post-mortem review required & transitions to AUDITED_CLOSED
@@ -371,6 +373,78 @@ public class RbacServiceTests
             Assert.Equal("ACTIVE", restoredRole.Status);
             Assert.Equal(1, await db.IdentityUsers.CountAsync(u => u.UserKey == "kientlt59@mmail.com"));
             Assert.Equal(1, await db.UserRoles.CountAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN"));
+        }
+    }
+
+    [Fact]
+    public async Task OrgScope_DeniesMissingResourceScope_And_IgnoresUnrelatedGlobalRole()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            const string user = "scoped.tester@vinacore.vn";
+            // Global low-privilege role (AUDITOR has no PO.APPROVE)
+            await svc.AssignWithScopeAsync(user, new AssignDto("AUDITOR", "COMP_VN"), "admin@minisso.dev");
+            // Scoped role granting PO.APPROVE (RequiresScope == true) only in SR_HANOI
+            await svc.AssignWithScopeAsync(user, new AssignDto("PO_APPROVER", "SR_HANOI"), "admin@minisso.dev");
+
+            // 1. Omitting ResourceScope must be denied with OUT_OF_SCOPE
+            var missingScope = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest(user, "PO.APPROVE", ResourceScope: null, AmountVnd: 10_000_000m, IpAddress: "10.0.0.1", HourVn: 10, ResourceOwner: "other@vinacore.vn", MfaVerified: true),
+                "tester"));
+            Assert.False(missingScope.GetProperty("allowed").GetBoolean());
+            Assert.Equal("OUT_OF_SCOPE", missingScope.GetProperty("reasonCode").GetString());
+
+            // 2. Different scope must NOT be bypassed by unrelated global AUDITOR role
+            var wrongScope = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest(user, "PO.APPROVE", ResourceScope: "WH_BINHDUONG", AmountVnd: 10_000_000m, IpAddress: "10.0.0.1", HourVn: 10, ResourceOwner: "other@vinacore.vn", MfaVerified: true),
+                "tester"));
+            Assert.False(wrongScope.GetProperty("allowed").GetBoolean());
+            Assert.Equal("OUT_OF_SCOPE", wrongScope.GetProperty("reasonCode").GetString());
+
+            // 3. Matching scope is allowed
+            var validScope = ToJson(await svc.EvaluatePolicyAsync(
+                new PolicyCheckRequest(user, "PO.APPROVE", ResourceScope: "SR_HANOI", AmountVnd: 10_000_000m, IpAddress: "10.0.0.1", HourVn: 10, ResourceOwner: "other@vinacore.vn", MfaVerified: true),
+                "tester"));
+            Assert.True(validScope.GetProperty("allowed").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task JitAndBreakGlass_DoNotOverwrite_ExistingPermanentUserRole()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            const string user = "perm.holder@vinacore.vn";
+            await svc.AssignWithScopeAsync(user, new AssignDto("PO_APPROVER", "SR_HANOI"), "admin@minisso.dev");
+
+            // 1. JIT PROVISION must reject overwriting permanent role
+            var createdJit = ToJson(await svc.CreateAccessRequestAsync(
+                new AccessRequestCreateDto(user, "PO_APPROVER", "SR_HANOI", 4, "Test redundant JIT"),
+                user));
+            var reqId = createdJit.GetProperty("request").GetProperty("id").GetInt64();
+            await svc.AdvanceAccessRequestAsync(reqId, new AccessRequestActionDto("MANAGER_APPROVE"), "sales@minisso.dev");
+            await svc.AdvanceAccessRequestAsync(reqId, new AccessRequestActionDto("SECURITY_APPROVE"), "admin@minisso.dev");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.AdvanceAccessRequestAsync(reqId, new AccessRequestActionDto("PROVISION"), "admin@minisso.dev"));
+
+            // 2. Break-Glass L2 must reject overwriting permanent role
+            var createdBg = ToJson(await svc.RequestBreakGlassAsync(
+                new BreakGlassCreateDto(user, "PO_APPROVER", "SR_HANOI", "INC-8888", "Test redundant Break-Glass elevation", 60),
+                user));
+            var bgId = createdBg.GetProperty("id").GetInt64();
+            await svc.ApproveBreakGlassL1Async(bgId, new BreakGlassApproveDto("L1"), "minh.ngo@vinacore.vn");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                svc.ApproveBreakGlassL2Async(bgId, new BreakGlassApproveDto("L2"), "admin@minisso.dev"));
+
+            // Permanent assignment remains untouched (ACTIVE, ValidToUtc == null, DIRECT_ADMIN)
+            var ur = await db.UserRoles.AsNoTracking().SingleAsync(x => x.OrgId == TenantContext.DefaultOrgId && x.UserKey == user && x.RoleCode == "PO_APPROVER");
+            Assert.Equal("ACTIVE", ur.Status);
+            Assert.Null(ur.ValidToUtc);
+            Assert.Equal("DIRECT_ADMIN", ur.AssignmentSource);
         }
     }
 }

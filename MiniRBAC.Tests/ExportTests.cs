@@ -61,4 +61,48 @@ public class ExportTests
             Assert.Equal("%PDF-", Encoding.ASCII.GetString(pdf.Content[..5]));
         }
     }
+
+    [Fact]
+    public async Task ExportRbacExcel_ExpandsRoleHierarchy_And_DetectsRolePairSodRules()
+    {
+        var (db, exp, conn) = await NewExportSvc();
+        using (conn)
+        {
+            var org = TenantContext.DefaultOrgId;
+            // Create child role inheriting from ACCOUNTANT, and a ROLE_PAIR SoD rule between AUDITOR and ACCOUNTANT
+            db.Roles.Add(new Models.Role { OrgId = org, Code = "SUB_ACC", Name = "Sub Accountant", ParentRoleCode = "ACCOUNTANT", IsActive = true });
+            db.SodConflictRules.Add(new Models.SodConflictRule
+            {
+                OrgId = org,
+                RuleCode = "SOD-ROLE-TEST",
+                RuleName = "Role Pair Test",
+                ConflictType = "ROLE_PAIR",
+                LeftCode = "AUDITOR",
+                RightCode = "ACCOUNTANT",
+                Severity = "CRITICAL",
+                EnforcementMode = "HARD_BLOCK",
+                IsActive = true
+            });
+            const string testUser = "hier.sod@vinacore.vn";
+            db.UserRoles.Add(new Models.UserRole { OrgId = org, UserKey = testUser, RoleCode = "SUB_ACC", ScopeUnitCode = "SR_HANOI", Status = "ACTIVE" });
+            db.UserRoles.Add(new Models.UserRole { OrgId = org, UserKey = testUser, RoleCode = "AUDITOR", ScopeUnitCode = "SR_HANOI", Status = "ACTIVE" });
+            await db.SaveChangesAsync();
+
+            var file = await exp.ExportRbacExcelAsync();
+            using var ms = new MemoryStream(file.Content);
+            using var wb = new XLWorkbook(ms);
+
+            // Sheet 4 must include inherited permission FINANCE.INVOICE.ISSUE from ACCOUNTANT via SUB_ACC
+            var wsUsers = wb.Worksheet("Người dùng Gán quyền");
+            var userRow = wsUsers.RowsUsed().FirstOrDefault(r => r.Cell(2).GetString() == testUser);
+            Assert.NotNull(userRow);
+            Assert.Contains("FINANCE.INVOICE.ISSUE", userRow!.Cell(6).GetString());
+
+            // Sheet 6 Heatmap for SR_HANOI must reflect the CRITICAL ROLE_PAIR SoD violation
+            var wsBg = wb.Worksheet("Break-Glass & Heatmap");
+            var hmRow = wsBg.RowsUsed().FirstOrDefault(r => r.Cell(1).GetString() == "SR_HANOI");
+            Assert.NotNull(hmRow);
+            Assert.True(hmRow!.Cell(4).GetValue<int>() >= 1);
+        }
+    }
 }

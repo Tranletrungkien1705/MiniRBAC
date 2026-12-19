@@ -333,6 +333,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         return false;
     }
 
+    private static bool IsActivePermanentAssignment(UserRole? ur, DateTime nowUtc) =>
+        ur is not null
+        && string.Equals(ur.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase)
+        && ur.ValidToUtc is null
+        && (!ur.ValidFromUtc.HasValue || ur.ValidFromUtc.Value <= nowUtc);
+
     private async Task<List<UserRole>> GetActiveUserRolesAsync(string userKey, DateTime? nowUtc = null)
     {
         var now = nowUtc ?? DateTime.UtcNow;
@@ -1193,7 +1199,13 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             directRoles.Add(simRole);
         }
         var effectiveRoles = directRoles.Count == 0 ? new List<string>() : await ExpandRoleHierarchyAsync(directRoles);
-        var hasRbacGrant = effectiveRoles.Count > 0 && await db.RolePermissions.AnyAsync(x => x.OrgId == Org && effectiveRoles.Contains(x.RoleCode) && x.PermissionCode == permCode);
+        var grantingRoleCodes = effectiveRoles.Count == 0
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : (await db.RolePermissions.AsNoTracking()
+                .Where(x => x.OrgId == Org && effectiveRoles.Contains(x.RoleCode) && x.PermissionCode == permCode)
+                .Select(x => x.RoleCode)
+                .ToListAsync()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hasRbacGrant = grantingRoleCodes.Count > 0;
 
         if (!hasRbacGrant)
         {
@@ -1203,20 +1215,49 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         steps.Add(new { layer = "3. RBAC & Hierarchy + JIT", passed = true, detail = simRole != null ? $"Khớp quyền qua vai trò [{string.Join(", ", effectiveRoles)}] (What-If: +{simRole})" : $"Khớp quyền qua vai trò [{string.Join(", ", effectiveRoles)}]" });
 
         // Layer 4: OrgScope check
-        if (perm?.RequiresScope == true && !string.IsNullOrWhiteSpace(req.ResourceScope))
+        if (perm?.RequiresScope == true)
         {
-            var reqScope = req.ResourceScope.Trim().ToUpperInvariant();
-            var units = await db.OrgScopeUnits.Where(u => u.OrgId == Org).ToDictionaryAsync(u => u.UnitCode, u => u.MaterializedPath, StringComparer.OrdinalIgnoreCase);
-            var targetPath = units.TryGetValue(reqScope, out var tp) ? tp : $"/{reqScope}/";
-            var scopeMatched = activeAssignments.Any(a =>
+            if (string.IsNullOrWhiteSpace(req.ResourceScope))
             {
-                if (string.IsNullOrWhiteSpace(a.ScopeUnitCode) || a.ScopeUnitCode == "COMP_VN") return true;
+                steps.Add(new { layer = "4. OrgScope Data Boundary", passed = false, detail = $"Quyền {permCode} yêu cầu phạm vi dữ liệu (ResourceScope) nhưng chưa được cung cấp" });
+                return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, "OUT_OF_SCOPE", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
+            }
+
+            var reqScope = req.ResourceScope.Trim().ToUpperInvariant();
+            var units = await db.OrgScopeUnits.AsNoTracking().Where(u => u.OrgId == Org).ToDictionaryAsync(u => u.UnitCode, u => u.MaterializedPath, StringComparer.OrdinalIgnoreCase);
+            var targetPath = units.TryGetValue(reqScope, out var tp) ? tp : $"/{reqScope}/";
+            var roleParentMap = (await db.Roles.AsNoTracking().Where(x => x.OrgId == Org && x.IsActive).ToListAsync())
+                .ToDictionary(r => r.Code, r => r.ParentRoleCode, StringComparer.OrdinalIgnoreCase);
+
+            static bool RoleHierarchyGrants(string roleCode, IReadOnlyDictionary<string, string?> parentMap, IReadOnlySet<string> granting)
+            {
+                var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var cur = roleCode.Trim().ToUpperInvariant();
+                while (!string.IsNullOrWhiteSpace(cur) && visited.Add(cur) && visited.Count <= 25)
+                {
+                    if (granting.Contains(cur)) return true;
+                    cur = parentMap.TryGetValue(cur, out var p) && !string.IsNullOrWhiteSpace(p) ? p.Trim().ToUpperInvariant() : null;
+                }
+                return false;
+            }
+
+            var grantingAssignments = activeAssignments
+                .Where(a => RoleHierarchyGrants(a.RoleCode, roleParentMap, grantingRoleCodes))
+                .ToList();
+
+            var simRoleGrants = simRole != null
+                && !activeAssignments.Any(a => string.Equals(a.RoleCode, simRole, StringComparison.OrdinalIgnoreCase))
+                && RoleHierarchyGrants(simRole, roleParentMap, grantingRoleCodes);
+
+            var scopeMatched = grantingAssignments.Any(a =>
+            {
+                if (string.IsNullOrWhiteSpace(a.ScopeUnitCode) || string.Equals(a.ScopeUnitCode, "COMP_VN", StringComparison.OrdinalIgnoreCase)) return true;
                 if (string.Equals(a.ScopeUnitCode, reqScope, StringComparison.OrdinalIgnoreCase)) return true;
                 return units.TryGetValue(a.ScopeUnitCode, out var ap) && targetPath.StartsWith(ap, StringComparison.OrdinalIgnoreCase);
-            }) || (simRole != null && string.IsNullOrWhiteSpace(activeAssignments.FirstOrDefault()?.ScopeUnitCode));
+            }) || simRoleGrants;
             if (!scopeMatched)
             {
-                steps.Add(new { layer = "4. OrgScope Data Boundary", passed = false, detail = $"Phạm vi tài nguyên '{reqScope}' nằm ngoài đơn vị được gán" });
+                steps.Add(new { layer = "4. OrgScope Data Boundary", passed = false, detail = $"Phạm vi tài nguyên '{reqScope}' nằm ngoài đơn vị được gán cho vai trò cấp {permCode}" });
                 return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, "OUT_OF_SCOPE", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             steps.Add(new { layer = "4. OrgScope Data Boundary", passed = true, detail = $"Đạt phạm vi dữ liệu {reqScope}" });
@@ -1720,11 +1761,15 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             case "PROVISION":
                 if (req.Status != "SecurityApproved")
                     throw new InvalidOperationException($"Chỉ có thể cấp phát JIT khi phiếu ở trạng thái SecurityApproved (hiện tại: {req.Status}).");
+
+                var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode);
+                if (IsActivePermanentAssignment(ur, now))
+                    throw new InvalidOperationException($"Người dùng {req.TargetUserKey} đã sở hữu vai trò {req.RoleCode} vĩnh viễn (nguồn: {ur!.AssignmentSource}); không thể ghi đè bằng cấp phát JIT tạm thời.");
+
                 req.Status = "Provisioned";
                 req.ProvisionedAtUtc = now;
                 req.ExpiresAtUtc = req.DurationHours.HasValue ? now.AddHours(req.DurationHours.Value) : now.AddHours(24);
 
-                var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode);
                 if (ur is null)
                 {
                     ur = new UserRole
@@ -1756,7 +1801,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
                     throw new InvalidOperationException($"Chỉ có thể thu hồi khi phiếu đang ở trạng thái Provisioned (hiện tại: {req.Status}).");
                 req.Status = "AutoRevoked";
                 req.RevokedAtUtc = now;
-                var activeUr = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode && x.Status == "ACTIVE");
+                var activeUr = await db.UserRoles.FirstOrDefaultAsync(x =>
+                    x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode
+                    && x.Status == "ACTIVE" && x.AssignmentSource == "ACCESS_REQUEST" && x.ValidToUtc != null);
                 if (activeUr != null)
                 {
                     activeUr.Status = "REVOKED";
@@ -1797,7 +1844,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         {
             req.Status = "AutoRevoked";
             req.RevokedAtUtc = now;
-            var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode && x.Status == "ACTIVE");
+            var ur = await db.UserRoles.FirstOrDefaultAsync(x =>
+                x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode
+                && x.Status == "ACTIVE" && x.AssignmentSource == "ACCESS_REQUEST" && x.ValidToUtc != null);
             if (ur != null && expiredUserRoleIds.Add(ur.Id))
             {
                 ur.Status = "EXPIRED";
@@ -2304,13 +2353,16 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             throw new InvalidOperationException("Người đồng phê duyệt Cấp 2 không được trùng với người nhận quyền.");
 
         var now = DateTime.UtcNow;
+        var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode);
+        if (IsActivePermanentAssignment(ur, now))
+            throw new InvalidOperationException($"Người dùng {bg.UserKey} đã sở hữu vai trò {bg.RoleCode} vĩnh viễn (nguồn: {ur!.AssignmentSource}); không thể ghi đè bằng phiên Break-Glass tạm thời.");
+
         bg.SecondApprover = secondApprover;
         bg.SecondApprovedAtUtc = now;
         bg.ActivatedAtUtc = now;
         bg.ExpiresAtUtc = now.AddMinutes(bg.DurationMinutes);
         bg.Status = "ACTIVE_EMERGENCY";
 
-        var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode);
         if (ur is null)
         {
             ur = new UserRole { OrgId = Org, UserKey = bg.UserKey, RoleCode = bg.RoleCode, CreatedAtUtc = now };
@@ -2347,7 +2399,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
 
         if (wasActive)
         {
-            var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode && x.Status == "ACTIVE");
+            var ur = await db.UserRoles.FirstOrDefaultAsync(x =>
+                x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode
+                && x.Status == "ACTIVE" && x.AssignmentSource == "BREAK_GLASS" && x.ValidToUtc != null);
             if (ur != null)
             {
                 ur.Status = "REVOKED";
