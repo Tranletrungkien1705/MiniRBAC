@@ -135,6 +135,27 @@ FleetObs.ReportLicense(ssoAuthority, "minirbac");
 app.UseAuthentication();
 app.UseAuthorization();
 
+// Mọi thao tác ghi lên vai trò, quyền, tổ chức và phê duyệt chỉ dành cho quản trị viên;
+// người dùng thường chỉ được tự gửi yêu cầu JIT hoặc Break-Glass.
+string[] adminWrites = ["/api/roles", "/api/permissions", "/api/users", "/api/orgs", "/api/import",
+    "/api/v1/roles", "/api/v1/permissions", "/api/v1/scopes", "/api/v1/users-directory", "/api/v1/sod-rules",
+    "/api/v1/abac-policies", "/api/v1/reviews", "/api/v1/orgs", "/api/v1/access-requests", "/api/v1/break-glass"];
+string[] selfService = ["/api/v1/access-requests", "/api/v1/break-glass"];
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path;
+    if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !HttpMethods.IsOptions(ctx.Request.Method)
+        && adminWrites.Any(p => path.StartsWithSegments(p))
+        && !selfService.Contains(path.Value?.TrimEnd('/'), StringComparer.OrdinalIgnoreCase)
+        && !ctx.User.FindAll("role").Any(c => c.Value.ToUpperInvariant() is "ADMIN" or "SUPERADMIN" or "SECURITYOFFICER"))
+    {
+        ctx.Response.StatusCode = ctx.User.Identity?.IsAuthenticated == true ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
+        await ctx.Response.WriteAsJsonAsync(new { error = "Chỉ quản trị viên được thực hiện thao tác này." });
+        return;
+    }
+    await next();
+});
+
 static string ActorOf(ClaimsPrincipal u) =>
     u.FindFirst("email")?.Value ?? u.Identity?.Name ?? u.FindFirst("sub")?.Value ?? "admin";
 

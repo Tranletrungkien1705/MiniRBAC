@@ -30,6 +30,19 @@ public class DomainWorkflowE2ETests(MiniRbacWebFactory factory) : IClassFixture<
     }
 
     [Fact]
+    public async Task NormalUser_CannotGrantRolesRotateKeysOrSwitchOrg_ButCanRequestAccess()
+    {
+        using var user = CreateClientAs("staff@vinacore.vn");
+        user.DefaultRequestHeaders.Add("X-Test-Role", "Sales");
+        var id = Guid.NewGuid();
+        foreach (var url in new[] { "/api/users/staff@vinacore.vn/assign", "/api/roles/DEALER/grant", "/api/import/userroles", "/api/orgs/register",
+            $"/api/v1/orgs/{id}/rotate-key", $"/api/v1/orgs/{id}/switch", "/api/v1/access-requests/1/action", "/api/v1/break-glass/1/approve-l1" })
+            Assert.Equal(HttpStatusCode.Forbidden, (await user.PostAsJsonAsync(url, new { roleCode = "SYSADMIN" })).StatusCode);
+        var jit = await user.PostAsJsonAsync("/api/v1/access-requests", new { targetUserKey = "staff@vinacore.vn", roleCode = "DEALER", businessReason = "Hỗ trợ đại lý cuối năm", durationHours = 4 });
+        Assert.NotEqual(HttpStatusCode.Forbidden, jit.StatusCode);
+    }
+
+    [Fact]
     public async Task MatrixUpdate_BreakGlass_JitRequest_SodCheck_ApproveRevoke_And_AuditTrail_E2E()
     {
         using var admin = CreateClientAs("admin@minisso.dev");

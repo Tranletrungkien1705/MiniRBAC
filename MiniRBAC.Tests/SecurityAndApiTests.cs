@@ -30,7 +30,7 @@ internal sealed class TestAuthHandler(
             new Claim("sub", user.ToString()),
             new Claim("email", user.ToString()),
             new Claim("name", user.ToString()),
-            new Claim("role", "ADMIN")
+            new Claim("role", Request.Headers.TryGetValue("X-Test-Role", out var role) ? role.ToString() : "ADMIN")
         };
         var identity = new ClaimsIdentity(claims, "TestAuth");
         var principal = new ClaimsPrincipal(identity);
