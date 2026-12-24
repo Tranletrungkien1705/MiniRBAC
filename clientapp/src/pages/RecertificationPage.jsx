@@ -112,7 +112,7 @@ export function RecertificationPage({ onNotify }) {
                   <td style={{ minWidth: 160 }}>
                     <div style={{ fontWeight: 700, marginBottom: 4 }}>{c.completionPct}% ({c.decidedItems}/{c.totalItems})</div>
                     <div style={{ height: 6, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden' }}>
-                      <div style={{ width: `${Math.min(100, c.completionPct || 0)}%`, height: '100%', background: '#0f766e' }} />
+                      <div style={{ width: `${Math.min(100, c.completionPct || 0)}%`, height: '100%', background: '#612f8d' }} />
                     </div>
                   </td>
                   <td>

@@ -110,7 +110,7 @@ public record AccessRequestActionDto(string Action, string? Comment = null);
 public record ReviewCampaignCreateDto(string? Code, string Name, string Quarter, string? ScopeFilter = null, int DueDays = 14);
 public record ReviewItemDecisionDto(long ItemId, string Decision, string? Comment = null, string? EscalateToUserKey = null);
 public record BreakGlassCreateDto(string UserKey, string RoleCode, string? ScopeUnitCode = null, string IncidentTicketNo = "", string Reason = "", int DurationMinutes = 120);
-public record BreakGlassApproveDto(string? Comment = null, string? CoApproverUserKey = null);
+public record BreakGlassApproveDto(string? Comment = null);
 public record BreakGlassPostReviewDto(string PostReviewStatus, string PostReviewNotes);
 public record OrgUpsertDto(
     string? OrgCode,
@@ -270,18 +270,6 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     private void AddAudit(string action, string? actor, string target, string? detail = null, bool? allowed = null, string? appCode = "MINIRBAC")
     {
         var act = string.IsNullOrWhiteSpace(actor) ? "system" : actor.Trim();
-        var ts = SecurityUtil.TruncateToMicroseconds(DateTime.UtcNow);
-        var prevHash = db.ChangeTracker.Entries<RbacAuditLog>()
-            .Where(e => e.State == EntityState.Added && e.Entity.OrgId == Org)
-            .Select(e => e.Entity.EntryHash)
-            .LastOrDefault()
-            ?? db.AuditLogs.AsNoTracking()
-                .Where(a => a.OrgId == Org)
-                .OrderByDescending(a => a.Id)
-                .Select(a => a.EntryHash)
-                .FirstOrDefault();
-
-        var entryHash = SecurityUtil.ComputeAuditEntryHash(prevHash, Org, action, act, target, detail, allowed, ts);
         db.AuditLogs.Add(new RbacAuditLog
         {
             OrgId = Org,
@@ -291,9 +279,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             Detail = detail,
             Allowed = allowed,
             AppCode = appCode,
-            PrevHash = prevHash,
-            EntryHash = entryHash,
-            CreatedAt = ts
+            CreatedAt = SecurityUtil.TruncateToMicroseconds(DateTime.UtcNow)
         });
     }
 
@@ -501,7 +487,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     public async Task<object?> GrantAsync(string roleCode, string permCode, string? actor = null)
     {
         roleCode = roleCode.Trim().ToUpperInvariant();
-        permCode = permCode.Trim().ToUpperInvariant();
+        permCode = NeedCode(permCode, "Cần mã quyền.");
         if (!await db.Roles.AnyAsync(x => x.OrgId == Org && x.Code == roleCode)) return null;
         if (!await db.Permissions.AnyAsync(x => x.OrgId == Org && x.Code == permCode)) return null;
         if (!await db.RolePermissions.AnyAsync(x => x.OrgId == Org && x.RoleCode == roleCode && x.PermissionCode == permCode))
@@ -517,7 +503,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     public async Task<object?> RevokeAsync(string roleCode, string permCode, string? actor = null)
     {
         roleCode = roleCode.Trim().ToUpperInvariant();
-        permCode = permCode.Trim().ToUpperInvariant();
+        permCode = NeedCode(permCode, "Cần mã quyền.");
         var rp = await db.RolePermissions.FirstOrDefaultAsync(x => x.OrgId == Org && x.RoleCode == roleCode && x.PermissionCode == permCode);
         if (rp is null) return null;
         db.RolePermissions.Remove(rp);
@@ -533,7 +519,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     public async Task<object?> UnassignAsync(string userKey, string roleCode, string? actor = null)
     {
         userKey = userKey.Trim();
-        roleCode = roleCode.Trim().ToUpperInvariant();
+        roleCode = NeedCode(roleCode, "Cần mã vai trò.");
         var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == userKey && x.RoleCode == roleCode);
         if (ur is null) return null;
         db.UserRoles.Remove(ur);
@@ -864,13 +850,23 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         }
         var u = await db.OrgScopeUnits.FirstOrDefaultAsync(x => x.OrgId == Org && x.UnitCode == code);
         var isNew = u is null;
+        if (u is not null && u.MaterializedPath.Length > 0 && u.MaterializedPath != path)
+        {
+            if (path.StartsWith(u.MaterializedPath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Đơn vị cha không được là chính đơn vị này hoặc đơn vị nằm bên trong nó.");
+            var oldPath = u.MaterializedPath;
+            foreach (var child in await db.OrgScopeUnits.Where(x => x.OrgId == Org && x.UnitCode != code && x.MaterializedPath.StartsWith(oldPath)).ToListAsync())
+                child.MaterializedPath = path + child.MaterializedPath[oldPath.Length..];
+        }
+        else if (parentCode == code)
+            throw new InvalidOperationException("Đơn vị cha không được là chính đơn vị này.");
         if (u is null)
         {
             u = new OrgScopeUnit { OrgId = Org, UnitCode = code, CreatedAtUtc = DateTime.UtcNow };
             db.OrgScopeUnits.Add(u);
         }
-        u.UnitName = dto.UnitName.Trim();
-        u.UnitType = dto.UnitType.Trim().ToUpperInvariant();
+        u.UnitName = string.IsNullOrWhiteSpace(dto.UnitName) ? throw new ArgumentException("Cần tên đơn vị.") : dto.UnitName.Trim();
+        u.UnitType = (string.IsNullOrWhiteSpace(dto.UnitType) ? "BRANCH" : dto.UnitType).Trim().ToUpperInvariant();
         u.ParentUnitCode = parentCode;
         u.MaterializedPath = path;
         u.CostCenterCode = dto.CostCenterCode?.Trim();
@@ -887,6 +883,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         var code = unitCode.Trim().ToUpperInvariant();
         var u = await db.OrgScopeUnits.FirstOrDefaultAsync(x => x.OrgId == Org && x.UnitCode == code);
         if (u is null) return null;
+        if (await db.OrgScopeUnits.AnyAsync(x => x.OrgId == Org && x.ParentUnitCode == code))
+            throw new InvalidOperationException("Đơn vị này còn đơn vị con, hãy chuyển đơn vị con trước khi xóa.");
+        if (await db.UserRoles.AnyAsync(x => x.OrgId == Org && x.ScopeUnitCode == code && x.Status == "ACTIVE"))
+            throw new InvalidOperationException("Đơn vị này đang giới hạn phạm vi của người được gán vai trò, hãy đổi phạm vi trước khi xóa.");
         db.OrgScopeUnits.Remove(u);
         AddAudit("SCOPE.DELETE", actor, code, $"Xóa đơn vị phạm vi {u.UnitName}", true);
         await db.SaveChangesAsync();
@@ -945,7 +945,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             u = new IdentityUser { OrgId = Org, UserKey = uk };
             db.IdentityUsers.Add(u);
         }
-        u.EmployeeCode = string.IsNullOrWhiteSpace(dto.EmployeeCode) ? $"EMP-{Math.Abs(uk.GetHashCode()) % 10000:D4}" : dto.EmployeeCode.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.EmployeeCode)) u.EmployeeCode = dto.EmployeeCode.Trim();
         u.FullName = string.IsNullOrWhiteSpace(dto.FullName) ? uk : dto.FullName.Trim();
         u.JobTitle = dto.JobTitle?.Trim() ?? "Nhân viên";
         u.DepartmentUnitCode = dto.DepartmentUnitCode?.Trim();
@@ -1014,10 +1014,21 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         return new { total, page, pageSize, totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize)), items };
     }
 
+    private static string NeedCode(string? code, string message) =>
+        string.IsNullOrWhiteSpace(code) ? throw new ArgumentException(message) : code.Trim().ToUpperInvariant();
+
+    private async Task EnsureUserCanHoldRolesAsync(string userKey)
+    {
+        if (await db.IdentityUsers.AnyAsync(x => x.OrgId == Org && x.UserKey == userKey && (x.Status == "OFFBOARDED" || x.Status == "SUSPENDED")))
+            throw new InvalidOperationException($"Tài khoản {userKey} đã nghỉ việc hoặc đang tạm khóa, không thể cấp quyền.");
+    }
+
     public async Task<object?> AssignWithScopeAsync(string userKey, AssignDto dto, string? actor = null)
     {
         userKey = userKey.Trim();
-        var roleCode = dto.RoleCode.Trim().ToUpperInvariant();
+        var roleCode = NeedCode(dto.RoleCode, "Cần mã vai trò.");
+        if (dto.DurationHours is <= 0) throw new ArgumentException("Thời hạn phải lớn hơn 0 giờ.");
+        await EnsureUserCanHoldRolesAsync(userKey);
         if (string.IsNullOrWhiteSpace(userKey)) return null;
         if (!await db.Roles.AnyAsync(x => x.OrgId == Org && x.Code == roleCode)) return null;
 
@@ -1044,6 +1055,8 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         else
         {
             existing.Status = "ACTIVE";
+            existing.AssignmentSource = "DIRECT_ADMIN";
+            existing.SourceRequestId = null;
             existing.ScopeUnitCode = string.IsNullOrWhiteSpace(dto.ScopeUnitCode) ? existing.ScopeUnitCode : dto.ScopeUnitCode.Trim().ToUpperInvariant();
             existing.ValidFromUtc = now;
             existing.ValidToUtc = dto.DurationHours.HasValue ? now.AddHours(dto.DurationHours.Value) : null;
@@ -1059,7 +1072,6 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             {
                 OrgId = Org,
                 UserKey = userKey,
-                EmployeeCode = $"USR-{Math.Abs(userKey.GetHashCode()) % 10000:D4}",
                 FullName = userKey,
                 JobTitle = "Nhân sự hệ thống",
                 Status = "ACTIVE",
@@ -1286,7 +1298,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
                 return await FinalizeDecisionAsync(userKey, permCode, false, directRoles, effectiveRoles, $"ABAC_MFA_REQUIRED:{rule.PolicyCode}", steps, actor, effectiveWriteAudit, null, simRole, matchedAbac, req.DryRun);
             }
             if (rule.AllowedStartHourVn.HasValue && rule.AllowedEndHourVn.HasValue &&
-                (hourVn < rule.AllowedStartHourVn.Value || hourVn > rule.AllowedEndHourVn.Value))
+                (rule.AllowedStartHourVn <= rule.AllowedEndHourVn
+                    ? hourVn < rule.AllowedStartHourVn || hourVn > rule.AllowedEndHourVn
+                    : hourVn < rule.AllowedStartHourVn && hourVn > rule.AllowedEndHourVn))
             {
                 matchedAbac.Add(new { rule.PolicyCode, rule.PolicyName, rule.Effect, outcome = "FAILED_OFF_HOURS" });
                 steps.Add(new { layer = "5. ABAC Context", passed = false, detail = $"Vi phạm [{rule.PolicyCode}]: Giờ VN {hourVn}h ngoài khung {rule.AllowedStartHourVn}h-{rule.AllowedEndHourVn}h" });
@@ -1406,6 +1420,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             r = new AbacPolicyRule { OrgId = Org, PolicyCode = code };
             db.AbacPolicyRules.Add(r);
         }
+        if (string.IsNullOrWhiteSpace(dto.PolicyName)) throw new ArgumentException("Cần tên chính sách.");
+        if (string.Equals(dto.Effect, "DENY", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(dto.RestrictedEmploymentTypes))
+            throw new ArgumentException("Chính sách từ chối cần ít nhất một loại nhân sự bị chặn, nếu không sẽ không chặn ai.");
         r.PolicyName = dto.PolicyName.Trim();
         r.Description = dto.Description?.Trim();
         r.TargetPermissionPattern = string.IsNullOrWhiteSpace(dto.TargetPermissionPattern) ? "*" : dto.TargetPermissionPattern.Trim().ToUpperInvariant();
@@ -1469,11 +1486,12 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             r = new SodConflictRule { OrgId = Org, RuleCode = code, CreatedAtUtc = DateTime.UtcNow };
             db.SodConflictRules.Add(r);
         }
-        r.RuleName = dto.RuleName.Trim();
+        r.RuleName = string.IsNullOrWhiteSpace(dto.RuleName) ? throw new ArgumentException("Cần tên quy tắc.") : dto.RuleName.Trim();
         r.Description = dto.Description?.Trim();
         r.ConflictType = string.IsNullOrWhiteSpace(dto.ConflictType) ? "PERM_PAIR" : dto.ConflictType.Trim().ToUpperInvariant();
-        r.LeftCode = dto.LeftCode.Trim().ToUpperInvariant();
-        r.RightCode = dto.RightCode.Trim().ToUpperInvariant();
+        r.LeftCode = NeedCode(dto.LeftCode, "Cần mã thứ nhất của cặp xung đột.");
+        r.RightCode = NeedCode(dto.RightCode, "Cần mã thứ hai của cặp xung đột.");
+        if (r.LeftCode == r.RightCode) throw new ArgumentException("Hai mã của cặp xung đột phải khác nhau.");
         r.Severity = string.IsNullOrWhiteSpace(dto.Severity) ? "CRITICAL" : dto.Severity.Trim().ToUpperInvariant();
         r.EnforcementMode = string.IsNullOrWhiteSpace(dto.EnforcementMode) ? "HARD_BLOCK" : dto.EnforcementMode.Trim().ToUpperInvariant();
         r.ComplianceRef = string.IsNullOrWhiteSpace(dto.ComplianceRef) ? "VAS / ISO27001" : dto.ComplianceRef.Trim();
@@ -1694,8 +1712,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         var targetUser = (dto.TargetUserKey ?? "").Trim();
         var roleCode = (dto.RoleCode ?? "").Trim().ToUpperInvariant();
         if (string.IsNullOrWhiteSpace(targetUser)) throw new ArgumentException("Cần TargetUserKey.");
-        if (!await db.Roles.AnyAsync(x => x.OrgId == Org && x.Code == roleCode))
-            throw new ArgumentException($"Vai trò '{roleCode}' không tồn tại.");
+        var role = await db.Roles.AsNoTracking().FirstOrDefaultAsync(x => x.OrgId == Org && x.Code == roleCode)
+            ?? throw new ArgumentException($"Vai trò '{roleCode}' không tồn tại.");
+        if (role.MaxJitHours is > 0 && dto.DurationHours > role.MaxJitHours)
+            throw new ArgumentException($"Vai trò {roleCode} chỉ được cấp tạm thời tối đa {role.MaxJitHours} giờ.");
         if (string.IsNullOrWhiteSpace(dto.BusinessReason))
             throw new ArgumentException("Cần nêu rõ lý do nghiệp vụ.");
 
@@ -1717,7 +1737,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             TargetUserKey = targetUser,
             RoleCode = roleCode,
             ScopeUnitCode = string.IsNullOrWhiteSpace(dto.ScopeUnitCode) ? null : dto.ScopeUnitCode.Trim().ToUpperInvariant(),
-            DurationHours = dto.DurationHours is > 0 ? dto.DurationHours : 24,
+            DurationHours = dto.DurationHours is > 0 ? dto.DurationHours : Math.Min(24, role.MaxJitHours is > 0 ? role.MaxJitHours.Value : 24),
             BusinessReason = dto.BusinessReason.Trim(),
             Status = "Requested",
             SodConflictSummary = sodSummary,
@@ -1737,6 +1757,8 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             ?? throw new KeyNotFoundException("Không tìm thấy phiếu yêu cầu truy cập.");
         var action = (dto.Action ?? "").Trim().ToUpperInvariant();
         var now = DateTime.UtcNow;
+        if (action is "MANAGER_APPROVE" or "SECURITY_APPROVE" or "PROVISION" && string.Equals(actor.Trim(), req.TargetUserKey, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Người nhận quyền không được tự duyệt phiếu của mình.");
 
         switch (action)
         {
@@ -1765,6 +1787,10 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
                 var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode);
                 if (IsActivePermanentAssignment(ur, now))
                     throw new InvalidOperationException($"Người dùng {req.TargetUserKey} đã sở hữu vai trò {req.RoleCode} vĩnh viễn (nguồn: {ur!.AssignmentSource}); không thể ghi đè bằng cấp phát JIT tạm thời.");
+
+                await EnsureUserCanHoldRolesAsync(req.TargetUserKey);
+                if (!await db.Roles.AnyAsync(x => x.OrgId == Org && x.Code == req.RoleCode))
+                    throw new InvalidOperationException($"Vai trò {req.RoleCode} đã bị xóa, không thể cấp.");
 
                 req.Status = "Provisioned";
                 req.ProvisionedAtUtc = now;
@@ -1803,7 +1829,8 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
                 req.RevokedAtUtc = now;
                 var activeUr = await db.UserRoles.FirstOrDefaultAsync(x =>
                     x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode
-                    && x.Status == "ACTIVE" && x.AssignmentSource == "ACCESS_REQUEST" && x.ValidToUtc != null);
+                    && x.Status == "ACTIVE" && x.AssignmentSource == "ACCESS_REQUEST" && x.ValidToUtc != null
+                    && (x.SourceRequestId == null || x.SourceRequestId == req.Id));
                 if (activeUr != null)
                 {
                     activeUr.Status = "REVOKED";
@@ -1846,7 +1873,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             req.RevokedAtUtc = now;
             var ur = await db.UserRoles.FirstOrDefaultAsync(x =>
                 x.OrgId == Org && x.UserKey == req.TargetUserKey && x.RoleCode == req.RoleCode
-                && x.Status == "ACTIVE" && x.AssignmentSource == "ACCESS_REQUEST" && x.ValidToUtc != null);
+                && x.Status == "ACTIVE" && x.AssignmentSource == "ACCESS_REQUEST" && x.ValidToUtc <= now);
             if (ur != null && expiredUserRoleIds.Add(ur.Id))
             {
                 ur.Status = "EXPIRED";
@@ -1864,7 +1891,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         {
             bg.Status = "POST_REVIEW_PENDING";
             bg.ClosedAtUtc = now;
-            var bgUr = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode && x.Status == "ACTIVE" && x.AssignmentSource == "BREAK_GLASS");
+            var bgUr = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode && x.Status == "ACTIVE" && x.AssignmentSource == "BREAK_GLASS" && x.ValidToUtc <= now);
             if (bgUr != null && expiredUserRoleIds.Add(bgUr.Id))
             {
                 bgUr.Status = "EXPIRED";
@@ -1997,8 +2024,11 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         var item = await db.AccessReviewItems.FirstOrDefaultAsync(x => x.OrgId == Org && x.CampaignId == campaignId && x.Id == dto.ItemId);
         if (camp is null || item is null) return null;
 
-        var dec = dto.Decision.Trim().ToUpperInvariant();
+        if (camp.CompletedAtUtc is not null) throw new InvalidOperationException("Đợt rà soát đã đóng, không sửa được quyết định.");
+        var dec = (dto.Decision ?? "").Trim().ToUpperInvariant();
         if (dec is not ("CERTIFY" or "REVOKE" or "ESCALATE")) throw new ArgumentException("Quyết định phải là CERTIFY, REVOKE hoặc ESCALATE.");
+
+        if (item.Decision == "REVOKE" && dec != "REVOKE") throw new InvalidOperationException("Quyền này đã bị thu hồi. Muốn cấp lại, hãy gán vai trò hoặc gửi yêu cầu mới.");
 
         item.Decision = dec;
         item.ReviewerComment = dto.Comment?.Trim();
@@ -2035,6 +2065,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
     {
         var camp = await db.AccessReviewCampaigns.FirstOrDefaultAsync(x => x.OrgId == Org && x.Id == campaignId);
         if (camp is null) return null;
+        if (camp.CompletedAtUtc is not null) return await GetReviewCampaignDetailAsync(campaignId);
 
         var pendingHigh = await db.AccessReviewItems
             .Where(x => x.OrgId == Org && x.CampaignId == campaignId && x.Decision == "PENDING" && (x.RiskLevel == "HIGH" || x.RiskLevel == "CRITICAL"))
@@ -2108,6 +2139,7 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
             throw new ArgumentException("Cần tên tổ chức.", nameof(dto));
 
         Org? org = id.HasValue ? await db.Orgs.FirstOrDefaultAsync(o => o.Id == id.Value) : null;
+        if (id.HasValue && org is null) throw new KeyNotFoundException("Không tìm thấy tổ chức.");
         var isNew = org is null;
         string? newPlaintextKey = null;
 
@@ -2371,13 +2403,9 @@ public sealed class RbacService(AppDbContext db, ITenantContext tenant, RbacReal
         if (string.Equals(actor.Trim(), bg.UserKey, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Người nhận quyền không được tự phê duyệt kích hoạt khẩn cấp.");
 
-        var secondApprover = !string.IsNullOrWhiteSpace(dto?.CoApproverUserKey)
-            ? dto.CoApproverUserKey.Trim()
-            : actor.Trim();
+        var secondApprover = actor.Trim();
         if (string.Equals(secondApprover, bg.FirstApprover, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Yêu cầu Dual-Approval: Người duyệt Cấp 2 phải khác Người duyệt Cấp 1.");
-        if (string.Equals(secondApprover, bg.UserKey, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Người đồng phê duyệt Cấp 2 không được trùng với người nhận quyền.");
 
         var now = DateTime.UtcNow;
         var ur = await db.UserRoles.FirstOrDefaultAsync(x => x.OrgId == Org && x.UserKey == bg.UserKey && x.RoleCode == bg.RoleCode);

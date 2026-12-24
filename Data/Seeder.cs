@@ -332,7 +332,7 @@ public static class Seeder
             }
         }
 
-        await UpsertGlobalAdminsAsync(db, orgId, now);
+        await UpsertGlobalAdminsAsync(db, Environment.GetEnvironmentVariable("VINA_GLOBAL_ADMIN_EMAILS"), orgId, now);
 
         // 6. SodConflictRules
         var sodDefs = new (string Code, string Name, string Desc, string Type, string Left, string Right, string Sev, string Mode, string Ref, string Mit)[]
@@ -642,73 +642,54 @@ public static class Seeder
         await db.SaveChangesAsync();
     }
 
-    private static async Task UpsertGlobalAdminsAsync(AppDbContext db, Guid orgId, DateTime now)
+    /// <summary>
+    /// Chỉ tạo tài khoản quản trị còn thiếu, email lấy từ biến môi trường VINA_GLOBAL_ADMIN_EMAILS (app này không giữ mật khẩu).
+    /// Tài khoản đã có thì không ghi gì: vai, mức truy cập và trạng thái khóa là của người quản trị.
+    /// </summary>
+    public static async Task UpsertGlobalAdminsAsync(AppDbContext db, string? emails, Guid orgId, DateTime now)
     {
-        var admins = new (string Email, string EmpCode, string FullName)[]
+        var admins = (emails ?? "").ToLowerInvariant()
+            .Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToArray();
+        if (admins.Length == 0)
         {
-            ("kientlt59@mmail.com", "VC-9001", "Kien Admin"),
-            ("kientlt59@gmail.com", "VC-9004", "Kien Admin (Gmail)"),
-            ("tltkien1705@gmail.com", "VC-9002", "Kien TLT Admin"),
-            ("vun75584@gmail.com", "VC-9003", "Vu Admin")
-        };
+            const string missing = "Thiếu VINA_GLOBAL_ADMIN_EMAILS: không tạo tài khoản quản trị mới.";
+            if (await db.UserRoles.AnyAsync(r => r.OrgId == orgId && r.RoleCode == "ADMIN")) Serilog.Log.Warning(missing);
+            else Serilog.Log.Error("Chưa có quản trị nào. Đặt biến môi trường rồi khởi động lại. " + missing);
+            return;
+        }
 
-        foreach (var (email, empCode, fullName) in admins)
+        foreach (var email in admins)
         {
-            var emailLow = email.ToLowerInvariant();
-            var idUser = await db.IdentityUsers
-                .FirstOrDefaultAsync(u => u.OrgId == orgId && u.UserKey.ToLower() == emailLow);
-            if (idUser is null)
+            if (await db.IdentityUsers.AnyAsync(u => u.OrgId == orgId && u.UserKey.ToLower() == email)
+                || await db.UserRoles.AnyAsync(r => r.OrgId == orgId && r.UserKey.ToLower() == email)) continue;
+            db.IdentityUsers.Add(new IdentityUser
             {
-                db.IdentityUsers.Add(new IdentityUser
-                {
-                    OrgId = orgId,
-                    UserKey = email,
-                    EmployeeCode = empCode,
-                    FullName = fullName,
-                    JobTitle = "Global Administrator",
-                    DepartmentUnitCode = "COMP_VN",
-                    ManagerUserKey = null,
-                    EmploymentType = "FULLTIME",
-                    ClearanceLevel = 4,
-                    MfaEnabled = true,
-                    Status = "ACTIVE",
-                    LastLoginUtc = now,
-                    LastReviewedUtc = now
-                });
-            }
-            else
+                OrgId = orgId,
+                UserKey = email,
+                EmployeeCode = "ADM-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+                FullName = email,
+                JobTitle = "Global Administrator",
+                DepartmentUnitCode = "COMP_VN",
+                EmploymentType = "FULLTIME",
+                ClearanceLevel = 4,
+                MfaEnabled = true,
+                Status = "ACTIVE",
+                LastLoginUtc = now,
+                LastReviewedUtc = now
+            });
+            db.UserRoles.Add(new UserRole
             {
-                idUser.Status = "ACTIVE";
-                if (idUser.ClearanceLevel < 4) idUser.ClearanceLevel = 4;
-                if (string.IsNullOrWhiteSpace(idUser.FullName)) idUser.FullName = fullName;
-                if (string.IsNullOrWhiteSpace(idUser.DepartmentUnitCode)) idUser.DepartmentUnitCode = "COMP_VN";
-            }
-
-            var userRole = await db.UserRoles
-                .FirstOrDefaultAsync(ur => ur.OrgId == orgId && ur.UserKey.ToLower() == emailLow && ur.RoleCode == "ADMIN");
-            if (userRole is null)
-            {
-                db.UserRoles.Add(new UserRole
-                {
-                    OrgId = orgId,
-                    UserKey = email,
-                    RoleCode = "ADMIN",
-                    ScopeUnitCode = "COMP_VN",
-                    AssignmentSource = "DIRECT_ADMIN",
-                    ValidFromUtc = now,
-                    Status = "ACTIVE",
-                    GrantedBy = "admin@minisso.dev",
-                    GrantReason = "Global Admin Bootstrap",
-                    CreatedAtUtc = now
-                });
-            }
-            else
-            {
-                userRole.Status = "ACTIVE";
-                userRole.RevokedAtUtc = null;
-                userRole.RevokedBy = null;
-                userRole.ValidToUtc = null;
-            }
+                OrgId = orgId,
+                UserKey = email,
+                RoleCode = "ADMIN",
+                ScopeUnitCode = "COMP_VN",
+                AssignmentSource = "DIRECT_ADMIN",
+                ValidFromUtc = now,
+                Status = "ACTIVE",
+                GrantedBy = "admin@minisso.dev",
+                GrantReason = "Global Admin Bootstrap",
+                CreatedAtUtc = now
+            });
         }
     }
 

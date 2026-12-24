@@ -78,13 +78,14 @@ public class PlatformCopilotAndConsentTests
         {
             await using var factory = CreateFactory(dbFile);
             using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Test-User", "hanh.vu");
 
             var policy = await client.GetFromJsonAsync<JsonElement>("/api/v1/consent/policy");
             Assert.Equal("2026.1", policy.GetProperty("policyVersion").GetString());
 
             var bad = await client.PostAsJsonAsync("/api/v1/consent/accept", new
             {
-                userId = "u-rbac-1",
+                userId = "hanh.vu",
                 email = "hanh.vu@vinacore.vn",
                 fullName = "Vũ Hồng Hạnh",
                 consentProfileAndLogin = false,
@@ -94,7 +95,7 @@ public class PlatformCopilotAndConsentTests
 
             var ok = await client.PostAsJsonAsync("/api/v1/consent/accept", new
             {
-                userId = "u-rbac-1",
+                userId = "hanh.vu",
                 email = "hanh.vu@vinacore.vn",
                 fullName = "Vũ Hồng Hạnh",
                 role = "Auditor",
@@ -104,7 +105,7 @@ public class PlatformCopilotAndConsentTests
             });
             Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
 
-            var me = await client.GetFromJsonAsync<JsonElement>("/api/v1/consent/me?userId=u-rbac-1");
+            var me = await client.GetFromJsonAsync<JsonElement>("/api/v1/consent/me");
             Assert.True(me.GetProperty("hasAcceptedTier1").GetBoolean());
             Assert.False(me.GetProperty("hasAcceptedTier2").GetBoolean());
         }

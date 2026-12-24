@@ -5,17 +5,20 @@
   --border: #e2e8f0;
   --text: #0f172a;
   --muted: #64748b;
-  --teal: #00703c;
-  --teal-hover: #005a30;
-  --teal-soft: #ecfdf5;
+  --vc-brand: #612f8d;
+  --vc-brand-dk: #4b2171;
+  --vc-brand-soft: #f5eefb;
+  --teal: #612f8d;
+  --teal-hover: #4b2171;
+  --teal-soft: #f5eefb;
   --blue: #1d4ed8;
   --blue-soft: #eff6ff;
   --amber: #d97706;
   --amber-soft: #fffbeb;
   --red: #dc2626;
   --red-soft: #fef2f2;
-  --green: #00703c;
-  --green-soft: #ecfdf5;
+  --green: #0f7a4d;
+  --green-soft: #e8f6ee;
   --sidebar-w: 264px;
 }
 
@@ -45,7 +48,7 @@ button, input, select, textarea {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #008a4a, #00703c);
+  background: linear-gradient(135deg, #612f8d, #612f8d);
   display: flex;
   align-items: center;
   justify-content: center;

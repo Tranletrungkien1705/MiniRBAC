@@ -126,11 +126,24 @@ app.UseForwardedHeaders();
 var seedCoordinator = app.Services.GetRequiredService<VinaSeedCoordinator>();
 seedCoordinator.StartBackgroundSeed(async _ =>
 {
+    await using var startupLock = await VinaCore.Core.Data.VinaSafeMigrator.LockStartupAsync(ResolveConn(app.Configuration), "minirbac");
     using var scope = app.Services.CreateScope();
     await Seeder.SeedAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
 }, app.Logger, maxRetries: 3, appStopping: app.Lifetime.ApplicationStopping);
 
 app.UseFleetObs();
+
+// Data that a person can correct answers 400/404/409 with the reason instead of an empty 500.
+app.Use(async (ctx, next) =>
+{
+    try { await next(); }
+    catch (Exception ex) when (!ctx.Response.HasStarted && ctx.Request.Path.StartsWithSegments("/api") && ex is ArgumentException or InvalidOperationException { Source: "MiniRBAC" } or KeyNotFoundException { Source: "MiniRBAC" } or DbUpdateException)
+    {
+        if (ex is DbUpdateException) Log.Warning(ex, "Save conflict on {Path}", ctx.Request.Path);
+        ctx.Response.StatusCode = ex switch { KeyNotFoundException => 404, DbUpdateException => 409, _ => 400 };
+        await ctx.Response.WriteAsJsonAsync(new { error = ex is DbUpdateException ? "Dữ liệu vừa được người khác thay đổi hoặc bị trùng mã, hãy tải lại rồi thử lại." : ex.Message });
+    }
+});
 FleetObs.ReportLicense(ssoAuthority, "minirbac");
 app.UseAuthentication();
 app.UseAuthorization();
@@ -147,7 +160,7 @@ app.Use(async (ctx, next) =>
     if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method) && !HttpMethods.IsOptions(ctx.Request.Method)
         && adminWrites.Any(p => path.StartsWithSegments(p))
         && !selfService.Contains(path.Value?.TrimEnd('/'), StringComparer.OrdinalIgnoreCase)
-        && !ctx.User.FindAll("role").Any(c => c.Value.ToUpperInvariant() is "ADMIN" or "SUPERADMIN" or "SECURITYOFFICER"))
+        && !IsAdmin(ctx.User))
     {
         ctx.Response.StatusCode = ctx.User.Identity?.IsAuthenticated == true ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
         await ctx.Response.WriteAsJsonAsync(new { error = "Chỉ quản trị viên được thực hiện thao tác này." });
@@ -155,6 +168,8 @@ app.Use(async (ctx, next) =>
     }
     await next();
 });
+
+static bool IsAdmin(ClaimsPrincipal u) => u.FindAll("role").Any(c => c.Value.ToUpperInvariant() is "ADMIN" or "SUPERADMIN" or "SECURITYOFFICER");
 
 static string ActorOf(ClaimsPrincipal u) =>
     u.FindFirst("email")?.Value ?? u.Identity?.Name ?? u.FindFirst("sub")?.Value ?? "admin";
@@ -190,7 +205,7 @@ app.Use(async (ctx, next) =>
             var hash = SecurityUtil.Sha256Hex(key);
             org = await ldb.Orgs.FirstOrDefaultAsync(o => o.ApiKeyHash == hash || o.ApiKey == key);
         }
-        else if (ctx.User.Identity?.IsAuthenticated == true && Guid.TryParse(orgIdCookie, out var parsedOrgId))
+        else if (IsAdmin(ctx.User) && Guid.TryParse(orgIdCookie, out var parsedOrgId))
         {
             org = await ldb.Orgs.FirstOrDefaultAsync(o => o.Id == parsedOrgId);
         }
@@ -565,9 +580,10 @@ app.MapGet("/api/v1/reports/bi", async (IRbacService svc) =>
     Results.Ok(await svc.GetBiReportSummaryAsync())).RequireAuthorization();
 
 // ===== Orgs / Tenants (Masked Keys + Mandatory Auth on /api/orgs/register) =====
-app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
+app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc, ClaimsPrincipal u) =>
 {
-    var orgs = await db.Orgs.AsNoTracking().OrderBy(o => o.CreatedAt).ToListAsync();
+    var all = IsAdmin(u);
+    var orgs = await db.Orgs.AsNoTracking().Where(o => all || o.Id == tc.OrgId).OrderBy(o => o.CreatedAt).ToListAsync();
     var items = orgs.Select(o => new
     {
         o.Id,
@@ -588,8 +604,8 @@ app.MapGet("/api/orgs", async (AppDbContext db, ITenantContext tc) =>
     return Results.Ok(new { currentOrgId = tc.OrgId, items });
 }).RequireAuthorization();
 
-app.MapGet("/api/v1/orgs", async (string? q, int? page, int? pageSize, IRbacService svc) =>
-    Results.Ok(await svc.ListOrgsPagedAsync(q, page ?? 1, pageSize ?? 15))).RequireAuthorization();
+app.MapGet("/api/v1/orgs", async (string? q, int? page, int? pageSize, ClaimsPrincipal u, IRbacService svc) =>
+    !IsAdmin(u) ? Results.Json(new { error = "Chỉ quản trị viên được xem danh sách tổ chức." }, statusCode: 403) : Results.Ok(await svc.ListOrgsPagedAsync(q, page ?? 1, pageSize ?? 15))).RequireAuthorization();
 app.MapPost("/api/v1/orgs", async (OrgUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>
     string.IsNullOrWhiteSpace(dto.Name) ? Results.BadRequest(new { error = "Cần tên tổ chức." }) : Results.Ok(await svc.UpsertOrgAsync(null, dto, ActorOf(u)))).RequireAuthorization();
 app.MapPut("/api/v1/orgs/{id:guid}", async (Guid id, OrgUpsertDto dto, ClaimsPrincipal u, IRbacService svc) =>

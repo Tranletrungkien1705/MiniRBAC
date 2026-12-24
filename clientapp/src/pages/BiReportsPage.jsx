@@ -82,12 +82,12 @@ export function BiReportsPage({ onNotify }) {
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">Zero-Trust Score</div>
-          <div className="kpi-value" style={{ color: '#0f766e' }}>{zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct}%</div>
+          <div className="kpi-value" style={{ color: '#612f8d' }}>{zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct}%</div>
           <div className="kpi-sub">PII phân loại: {zt.piiClassifiedPct ?? 100}% · MFA: {zt.mfaCoveragePct ?? 85}%</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Least-Privilege Coverage</div>
-          <div className="kpi-value" style={{ color: '#0f766e' }}>{bi.leastPrivilegeCoveragePct}%</div>
+          <div className="kpi-value" style={{ color: '#612f8d' }}>{bi.leastPrivilegeCoveragePct}%</div>
           <div className="kpi-sub">Luật ABAC bật: {zt.activeAbacRulesCount ?? 4}</div>
         </div>
         <div className="kpi-card">
@@ -158,7 +158,7 @@ export function BiReportsPage({ onNotify }) {
             <h2 className="card-title">Chỉ số Zero-Trust &amp; Phân bổ Rủi ro SoD</h2>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: 14, flexWrap: 'wrap' }}>
-            <GaugeRing label="Zero-Trust Score" pct={zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct} color="#0f766e" />
+            <GaugeRing label="Zero-Trust Score" pct={zt.overallZeroTrustScore ?? bi.leastPrivilegeCoveragePct} color="#612f8d" />
             <GaugeRing label="MFA Privileged %" pct={zt.mfaCoveragePct ?? 85} color="#059669" />
             <GaugeRing label="Recertification %" pct={bi.recertificationCompletionPct} color="#2563eb" />
           </div>

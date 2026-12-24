@@ -34,7 +34,6 @@ export function BreakGlassPage({ onNotify }) {
   const [users, setUsers] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
   const [l2Target, setL2Target] = useState(null);
-  const [coApprover, setCoApprover] = useState('hanh.vu@vinacore.vn');
   const [l2Comment, setL2Comment] = useState('');
   const [postTarget, setPostTarget] = useState(null);
   const [postForm, setPostForm] = useState({ postReviewStatus: 'PASSED', postReviewNotes: '' });
@@ -141,8 +140,7 @@ export function BreakGlassPage({ onNotify }) {
       await apiFetch(`/api/v1/break-glass/${l2Target.id}/approve-l2`, {
         method: 'POST',
         body: JSON.stringify({
-          comment: l2Comment || 'Đồng phê duyệt Cấp 2 & kích hoạt phiên khẩn cấp',
-          coApproverUserKey: coApprover || null
+          comment: l2Comment || 'Đồng phê duyệt Cấp 2 & kích hoạt phiên khẩn cấp'
         })
       });
       onNotify?.(`Đã kích hoạt phiên khẩn cấp ${l2Target.sessionNo} (${l2Target.durationMinutes} phút)`);
@@ -297,7 +295,7 @@ export function BreakGlassPage({ onNotify }) {
                   onClick={() => navigate(`/break-glass/${bg.id}`)}
                 >
                   <td>
-                    <div className="tnum" style={{ fontWeight: 700, color: '#00703c' }}>{bg.sessionNo}</div>
+                    <div className="tnum" style={{ fontWeight: 700, color: '#612f8d' }}>{bg.sessionNo}</div>
                     <span className="badge badge-slate tnum">{bg.incidentTicketNo}</span>
                     <div className="cell-sub tnum">{bg.durationMinutes} phút</div>
                   </td>
@@ -352,8 +350,6 @@ export function BreakGlassPage({ onNotify }) {
                             type="button"
                             className="btn btn-sm btn-primary"
                             onClick={() => {
-                              const fallbackCo = bg.firstApprover === 'hanh.vu@vinacore.vn' ? 'minh.ngo@vinacore.vn' : 'hanh.vu@vinacore.vn';
-                              setCoApprover(fallbackCo);
                               setL2Target(bg);
                             }}
                           >
@@ -477,24 +473,6 @@ export function BreakGlassPage({ onNotify }) {
               <strong>Nhân sự nhận quyền:</strong> <span className="mono">{l2Target.userKey}</span> ({l2Target.roleCode}, {l2Target.durationMinutes}p)
             </p>
             <form onSubmit={submitL2} className="form-grid">
-              <div className="form-field full">
-                <label>Người Đồng phê duyệt Cấp 2 (Khác L1 và Người nhận quyền) *</label>
-                <select
-                  className="select"
-                  required
-                  value={coApprover}
-                  onChange={(e) => setCoApprover(e.target.value)}
-                >
-                  <option value="">-- Chọn người đồng phê duyệt Cấp 2 --</option>
-                  {users
-                    .filter((u) => u.userKey !== l2Target.firstApprover && u.userKey !== l2Target.userKey)
-                    .map((u) => (
-                      <option key={u.userKey} value={u.userKey}>
-                        {userOptionLabel(u)}
-                      </option>
-                    ))}
-                </select>
-              </div>
               <div className="form-field full">
                 <label>Ghi chú kích hoạt khẩn cấp</label>
                 <input

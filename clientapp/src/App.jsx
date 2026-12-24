@@ -223,7 +223,7 @@ function AppInner() {
         ssoAuthority={ssoAuthority}
       >
         <Routes>
-          <Route path="/" element={<DashboardPage onNotify={notify} />} />
+          <Route path="/" element={<DashboardPage />} />
           <Route path="/matrix" element={<MatrixPage onNotify={notify} />} />
           <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} />} />
           <Route path="/access-requests/:id" element={<AccessRequestDetailPage onNotify={notify} />} />

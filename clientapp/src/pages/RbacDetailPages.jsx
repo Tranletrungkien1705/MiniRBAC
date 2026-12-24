@@ -348,7 +348,7 @@ export function RoleDetailPage({ onNotify }) {
         <div className="card-header" style={{ marginBottom: 10 }}>
           <div>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
-              <Link to="/masters/roles" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
+              <Link to="/masters/roles" style={{ color: '#612f8d', textDecoration: 'none', fontWeight: 600 }}>
                 Danh mục Vai trò
               </Link>{' '}
               / <span className="mono">{roleCode}</span>
@@ -389,7 +389,7 @@ export function RoleDetailPage({ onNotify }) {
           </div>
           <div className="kpi-card">
             <div className="kpi-label">Xung đột SoD liên quan</div>
-            <div className="kpi-value" style={{ color: roleSodViolations.length > 0 ? '#dc2626' : '#00703c' }}>
+            <div className="kpi-value" style={{ color: roleSodViolations.length > 0 ? '#dc2626' : '#612f8d' }}>
               {roleSodViolations.length}
             </div>
             <div className="kpi-sub">{roleSodRules.length} quy tắc SoD áp dụng</div>
@@ -657,7 +657,7 @@ export function RoleDetailPage({ onNotify }) {
                   {assignments.map((a, i) => (
                     <tr key={a.id ?? `${a.userKey}-${i}`}>
                       <td className="mono" style={{ fontWeight: 700 }}>
-                        <Link to={`/masters/users/${encodeURIComponent(a.userKey)}`} style={{ color: '#00703c', textDecoration: 'none' }}>
+                        <Link to={`/masters/users/${encodeURIComponent(a.userKey)}`} style={{ color: '#612f8d', textDecoration: 'none' }}>
                           {a.userKey}
                         </Link>
                       </td>
@@ -736,7 +736,7 @@ export function RoleDetailPage({ onNotify }) {
                     {roleSodViolations.map((v, idx) => (
                       <tr key={idx}>
                         <td className="mono">
-                          <Link to={`/masters/users/${encodeURIComponent(v.userKey || '')}`} style={{ color: '#00703c', fontWeight: 700 }}>
+                          <Link to={`/masters/users/${encodeURIComponent(v.userKey || '')}`} style={{ color: '#612f8d', fontWeight: 700 }}>
                             {v.userKey || '—'}
                           </Link>
                         </td>
@@ -747,7 +747,7 @@ export function RoleDetailPage({ onNotify }) {
                       </tr>
                     ))}
                     {roleSodViolations.length === 0 && (
-                      <tr><td colSpan={5} style={{ textAlign: 'center', color: '#00703c', padding: 16 }}>Không có vi phạm SoD nào liên quan đến vai trò {roleCode}.</td></tr>
+                      <tr><td colSpan={5} style={{ textAlign: 'center', color: '#612f8d', padding: 16 }}>Không có vi phạm SoD nào liên quan đến vai trò {roleCode}.</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -1036,7 +1036,7 @@ export function UserDetailPage({ onNotify }) {
         <div className="card-header" style={{ marginBottom: 10 }}>
           <div>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
-              <Link to="/masters/users" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
+              <Link to="/masters/users" style={{ color: '#612f8d', textDecoration: 'none', fontWeight: 600 }}>
                 Danh bạ Định danh Nhân sự
               </Link>{' '}
               / <span className="mono">{userKey}</span>
@@ -1071,7 +1071,7 @@ export function UserDetailPage({ onNotify }) {
           </div>
           <div className="kpi-card">
             <div className="kpi-label">Vi phạm SoD</div>
-            <div className="kpi-value" style={{ color: sodViolations.length > 0 ? '#dc2626' : '#00703c' }}>
+            <div className="kpi-value" style={{ color: sodViolations.length > 0 ? '#dc2626' : '#612f8d' }}>
               {sodViolations.length}
             </div>
             <div className="kpi-sub">{sodViolations.length > 0 ? 'Cần rà soát & xử lý ngay' : 'Trạng thái tuân thủ sạch'}</div>
@@ -1200,7 +1200,7 @@ export function UserDetailPage({ onNotify }) {
                   {assignments.map((a, idx) => (
                     <tr key={a.id ?? idx}>
                       <td className="mono" style={{ fontWeight: 700 }}>
-                        <Link to={`/masters/roles/${encodeURIComponent(a.roleCode)}`} style={{ color: '#00703c', textDecoration: 'none' }}>
+                        <Link to={`/masters/roles/${encodeURIComponent(a.roleCode)}`} style={{ color: '#612f8d', textDecoration: 'none' }}>
                           {a.roleCode}
                         </Link>
                       </td>
@@ -1258,7 +1258,7 @@ export function UserDetailPage({ onNotify }) {
                   <tbody>
                     {requests.map((r) => (
                       <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/access-requests/${r.id}`)}>
-                        <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>{r.requestNo || r.ticketCode || `#${r.id}`}</td>
+                        <td className="mono" style={{ fontWeight: 700, color: '#612f8d' }}>{r.requestNo || r.ticketCode || `#${r.id}`}</td>
                         <td><span className="badge badge-blue mono">{r.roleCode}</span></td>
                         <td>{r.durationHours ? `${r.durationHours}h` : 'Vĩnh viễn'}</td>
                         <td><span className={`badge ${riskBadgeClass(r.status)}`}>{r.status}</span></td>
@@ -1290,7 +1290,7 @@ export function UserDetailPage({ onNotify }) {
                   <tbody>
                     {breakGlass.map((b) => (
                       <tr key={b.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/break-glass/${b.id}`)}>
-                        <td className="mono" style={{ fontWeight: 700, color: '#00703c' }}>
+                        <td className="mono" style={{ fontWeight: 700, color: '#612f8d' }}>
                           {b.sessionNo || b.incidentTicketNo || b.incidentRef || `#${b.id}`}
                           {b.incidentTicketNo && b.sessionNo ? ` (${b.incidentTicketNo})` : ''}
                         </td>
@@ -1337,7 +1337,7 @@ export function UserDetailPage({ onNotify }) {
                       </tr>
                     ))}
                     {sodViolations.length === 0 && (
-                      <tr><td colSpan={5} style={{ textAlign: 'center', color: '#00703c', padding: 14 }}>Không phát hiện xung đột SoD nào cho {userKey}.</td></tr>
+                      <tr><td colSpan={5} style={{ textAlign: 'center', color: '#612f8d', padding: 14 }}>Không phát hiện xung đột SoD nào cho {userKey}.</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -1361,7 +1361,7 @@ export function UserDetailPage({ onNotify }) {
               </div>
               {checkResult && (
                 <div style={{ marginTop: 12, padding: 12, borderRadius: 8, background: checkResult.allowed ? '#ecfdf5' : '#fef2f2', border: `1px solid ${checkResult.allowed ? '#86efac' : '#fecaca'}` }}>
-                  <div style={{ fontWeight: 800, color: checkResult.allowed ? '#00703c' : '#dc2626', marginBottom: 4 }}>
+                  <div style={{ fontWeight: 800, color: checkResult.allowed ? '#612f8d' : '#dc2626', marginBottom: 4 }}>
                     Kết quả: {checkResult.allowed ? 'ALLOW — Được phép thực thi' : 'DENY — Bị chặn bởi chính sách'}
                   </div>
                   <div style={{ fontSize: 12.5, color: '#334155' }}>
@@ -1559,7 +1559,7 @@ export function RecertificationDetailPage({ onNotify }) {
         <div className="card-header" style={{ marginBottom: 10 }}>
           <div>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
-              <Link to="/recertification" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
+              <Link to="/recertification" style={{ color: '#612f8d', textDecoration: 'none', fontWeight: 600 }}>
                 Rà soát Định kỳ Theo Quý
               </Link>{' '}
               / <span className="mono">{c.code}</span>
@@ -1593,12 +1593,12 @@ export function RecertificationDetailPage({ onNotify }) {
             <div className="kpi-label">Tiến độ Hoàn tất</div>
             <div className="kpi-value">{detail.completionPct ?? 0}%</div>
             <div style={{ height: 6, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden', marginTop: 6 }}>
-              <div style={{ width: `${Math.min(100, detail.completionPct || 0)}%`, height: '100%', background: '#00703c' }} />
+              <div style={{ width: `${Math.min(100, detail.completionPct || 0)}%`, height: '100%', background: '#612f8d' }} />
             </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">Giữ quyền (CERTIFY)</div>
-            <div className="kpi-value" style={{ color: '#00703c' }}>{certifyCount}</div>
+            <div className="kpi-value" style={{ color: '#612f8d' }}>{certifyCount}</div>
             <div className="kpi-sub">Đã thẩm định hợp lệ</div>
           </div>
           <div className="kpi-card">
@@ -1656,7 +1656,7 @@ export function RecertificationDetailPage({ onNotify }) {
               {filteredItems.map((it) => (
                 <tr key={it.id}>
                   <td className="mono">
-                    <Link to={`/masters/users/${encodeURIComponent(it.userKey)}`} style={{ color: '#00703c', fontWeight: 700, textDecoration: 'none' }}>
+                    <Link to={`/masters/users/${encodeURIComponent(it.userKey)}`} style={{ color: '#612f8d', fontWeight: 700, textDecoration: 'none' }}>
                       {it.userKey}
                     </Link>
                   </td>

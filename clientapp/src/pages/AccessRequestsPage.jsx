@@ -240,7 +240,7 @@ export function AccessRequestsPage({ onNotify }) {
                 onClick={() => navigate(`/access-requests/${rq.id}`)}
               >
                 <td>
-                  <div className="tnum" style={{ fontWeight: 700, color: '#00703c' }}>{rq.requestNo}</div>
+                  <div className="tnum" style={{ fontWeight: 700, color: '#612f8d' }}>{rq.requestNo}</div>
                   <div className="cell-sub tnum">
                     {rq.durationHours ? `Hiệu lực: ${rq.durationHours} giờ` : 'Vĩnh viễn'}
                   </div>

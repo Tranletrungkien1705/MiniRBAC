@@ -1,285 +1,126 @@
-import React, { useEffect, useMemo, useState } from 'react';
+// Overview of who holds which right: a museum wall of locks (scene/keyring.js), one lock per role, then what waits for a decision.
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { apiFetch, exportTablePdf, exportTableXlsx } from '../api';
-import { useVinaPageExport, VinaWorkflowMap } from '../vinacore-ui';
-import { GaugeRing, HorizontalModuleChart, HorizontalRoleBarChart } from '../components/Charts';
+import { apiFetch } from '../api';
+import { VinaWorkflowMap } from '../vinacore-ui';
+import { VinaScene } from '../scene/VinaScene.jsx';
+import { translateAuditAction } from '../utils/rbacLabels';
 
-export function DashboardPage({ onNotify }) {
+const num = (n) => Number(n || 0).toLocaleString('vi-VN');
+const when = (d) => new Date(d).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+/** One block loads by itself: undefined = loading, null = failed. */
+function useBlock(url) {
+  const [data, setData] = useState();
+  const load = useCallback(() => apiFetch(url).then(setData).catch(() => setData((old) => old ?? null)), [url]);
+  useEffect(() => { load(); }, [load]);
+  return [data, load];
+}
+const Wait = () => <div className="kr-wait" role="status" aria-label="Đang tải" />;
+const Fail = ({ again }) => <p className="kr-fail" role="alert">Không tải được. <button type="button" onClick={again}>Thử lại</button></p>;
+
+export function DashboardPage() {
   const navigate = useNavigate();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [activeStepId, setActiveStepId] = useState('b1-scopes');
+  const [d, loadDash] = useBlock('/api/dashboard');
+  const [reviews, loadReviews] = useBlock('/api/v1/reviews/campaigns');
+  const [asks, loadAsks] = useBlock('/api/v1/access-requests?page=1&pageSize=50');
+  const [glass, loadGlass] = useBlock('/api/v1/break-glass?page=1&pageSize=50');
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const res = await apiFetch('/api/dashboard');
-      setData(res);
-    } catch (err) {
-      onNotify?.(err.message, true);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const locks = useMemo(() => {
+    const all = (d?.roleCoverage || []).map((r) => ({ code: r.code, label: r.name, value: r.grants, people: r.users })).sort((a, b) => b.people - a.people || b.value - a.value);
+    return all.slice(0, 8);
+  }, [d]);
+  const items = useMemo(() => locks.map((r) => ({ label: r.label, note: `${num(r.value)} quyền, ${num(r.people)} người giữ` })), [locks]);
 
-  useEffect(() => { load(); }, []);
+  const camps = reviews?.items || [];
+  const open = camps.filter((c) => !c.completedAtUtc);
+  const pending = open.reduce((s, c) => s + c.pendingItems, 0);
+  const due = open.filter((c) => c.pendingItems && c.dueDateUtc).sort((a, b) => a.dueDateUtc.localeCompare(b.dueDateUtc))[0];
+  const late = due && new Date(due.dueDateUtc) < new Date();
 
-  useVinaPageExport({
-    title: 'Tổng quan An ninh Phân quyền',
-    onExportExcel: () => {
-      const audits = data?.recentAudits || [];
-      return exportTableXlsx(
-        'Tổng quan An ninh Phân quyền & Nhật ký Kiểm toán Gần nhất',
-        'TongQuanAnNinh',
-        ['Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả'],
-        audits.map((a) => [
-          new Date(a.createdAt).toLocaleString('vi-VN'),
-          a.action,
-          a.actor || '',
-          a.target || '',
-          a.detail || '—',
-          a.allowed === true ? 'ALLOW' : a.allowed === false ? 'DENY' : 'INFO'
-        ]),
-        'tong-quan-an-ninh-rbac',
-        data ? `Vai trò: ${data.rolesCount} · Quyền: ${data.permsCount} · Xung đột SoD: ${data.sodViolationsCount} · JIT mở: ${data.activeJitGrants}` : ''
-      );
-    },
-    onExportPdf: () => {
-      const audits = data?.recentAudits || [];
-      return exportTablePdf(
-        'TỔNG QUAN AN NINH PHÂN QUYỀN & NHẬT KÝ KIỂM TOÁN',
-        data ? `Vai trò: ${data.rolesCount} | Quyền: ${data.permsCount} | Xung đột SoD: ${data.sodViolationsCount} | Least-Privilege: ${data.leastPrivilegeCoveragePct}%` : 'MiniRBAC Zero-Trust Overview',
-        ['Thời gian', 'Hành động', 'Tác nhân', 'Đối tượng', 'Chi tiết', 'Kết quả'],
-        audits.map((a) => [
-          new Date(a.createdAt).toLocaleString('vi-VN'),
-          a.action,
-          a.actor || '',
-          a.target || '',
-          a.detail || '—',
-          a.allowed === true ? 'ALLOW' : a.allowed === false ? 'DENY' : 'INFO'
-        ]),
-        true,
-        'tong-quan-an-ninh-rbac'
-      );
-    }
-  }, [data]);
+  const wait = (asks?.items || []).filter((r) => ['Requested', 'ManagerApproved', 'SecurityApproved'].includes(r.status));
+  const NEXT = { Requested: 'chờ quản lý duyệt', ManagerApproved: 'chờ duyệt bảo mật', SecurityApproved: 'chờ cấp quyền' };
+  const urgent = (glass?.items || []).filter((g) => ['REQUESTED', 'PENDING_L2', 'ACTIVE_EMERGENCY', 'POST_REVIEW_PENDING'].includes(g.status));
+  const GLASS = { REQUESTED: 'chờ duyệt lần một', PENDING_L2: 'chờ người duyệt thứ hai', ACTIVE_EMERGENCY: 'đang mở', POST_REVIEW_PENDING: 'chờ hậu kiểm' };
+  const todo = [
+    ...urgent.map((g) => ({ id: `g${g.id}`, to: `/break-glass/${g.id}`, who: g.userKey, what: g.roleCode, state: `Khẩn cấp, ${GLASS[g.status]}`, hot: true })),
+    ...wait.map((r) => ({ id: `r${r.id}`, to: `/access-requests/${r.id}`, who: r.targetUserKey, what: r.roleCode, state: `${r.durationHours} giờ, ${NEXT[r.status]}` }))
+  ].slice(0, 6);
+  const todoFail = asks === null || glass === null;
 
-  const workflowSteps = useMemo(() => {
-    const d = data || {};
-    const sodCount = Number(d.sodViolationsCount || 0);
-    const pendingJit = Number(d.pendingJitRequests || 0);
-    return [
-      {
-        id: 'b1-scopes',
-        stepNo: 1,
-        phase: 'input',
-        title: 'Ứng dụng Vệ tinh & Cây Phạm vi Đơn vị',
-        subtitle: 'Quản trị cấu trúc Tenant, ứng dụng vệ tinh & cây đơn vị/kho',
-        role: 'Quản trị',
-        count: d.usersCount ?? 0,
-        countLabel: 'nhân sự',
-        status: 'ok',
-        route: '/masters/scopes'
-      },
-      {
-        id: 'b2-matrix',
-        stepNo: 2,
-        phase: 'input',
-        title: 'Ma trận Vai trò, Quyền & Quy tắc ABAC',
-        subtitle: 'Thiết lập cặp quyền RBAC, nhãn PII & ràng buộc ABAC',
-        role: 'Bảo mật',
-        count: d.grantsCount ?? 0,
-        countLabel: 'quyền cấp',
-        status: 'ok',
-        route: '/matrix'
-      },
-      {
-        id: 'b3-request',
-        stepNo: 3,
-        phase: 'process',
-        title: 'Yêu cầu Cấp quyền Tự phục vụ & Check SoD',
-        subtitle: 'Nhân sự gửi phiếu tự phục vụ kèm kiểm tra xung đột SoD tức thì',
-        role: 'Nhân viên',
-        count: pendingJit,
-        countLabel: 'chờ duyệt',
-        status: pendingJit > 0 ? 'warn' : 'ok',
-        route: '/access-requests',
-        passLabel: 'Phê duyệt JIT',
-        passRoute: '/masters/assignments',
-        failLabel: 'Xử lý SoD',
-        failRoute: '/sod-detector'
-      },
-      {
-        id: 'b4-jit',
-        stepNo: 4,
-        phase: 'approve',
-        title: 'Phê duyệt Đa tầng & Quyền JIT Tự hết hạn',
-        subtitle: 'Duyệt đa cấp theo phạm vi và tự động thu hồi khi hết hạn JIT',
-        role: 'Quản lý',
-        count: d.activeJitGrants ?? 0,
-        countLabel: 'JIT mở',
-        status: 'ok',
-        route: '/masters/assignments',
-        passLabel: 'Mô phỏng PDP',
-        passRoute: '/policy-evaluator',
-        failLabel: 'Rà soát Định kỳ',
-        failRoute: '/recertification'
-      },
-      {
-        id: 'b5-breakglass',
-        stepNo: 5,
-        phase: 'approve',
-        title: 'Khẩn cấp Break-Glass & Hậu kiểm 24h',
-        subtitle: 'Kích hoạt nâng quyền khẩn cấp có ghi nhật ký và hậu kiểm 24h',
-        role: 'CISO',
-        countLabel: 'SLA 24h',
-        status: 'warn',
-        route: '/break-glass',
-        passLabel: 'Hậu kiểm Audit',
-        passRoute: '/audit-logs',
-        failLabel: 'Rà soát SoD',
-        failRoute: '/sod-detector'
-      },
-      {
-        id: 'b6-pdp',
-        stepNo: 6,
-        phase: 'finance',
-        phaseLabel: '4. Kiểm soát & NĐ 13',
-        title: 'Mô phỏng PDP & Kiểm soát Dữ liệu NĐ 13',
-        subtitle: 'Mô phỏng quyết định ALLOW/DENY & bảo vệ dữ liệu cá nhân',
-        role: 'Kiểm toán',
-        count: (Number(d.allowChecks || 0) + Number(d.denyChecks || 0)),
-        countLabel: 'lượt PDP',
-        status: 'ok',
-        route: '/policy-evaluator',
-        passLabel: 'Báo cáo Rủi ro',
-        passRoute: '/reports',
-        failLabel: 'Chính sách ABAC',
-        failRoute: '/masters/abac-policies'
-      },
-      {
-        id: 'b7-sod',
-        stepNo: 7,
-        phase: 'done',
-        title: 'Xung đột SoD & Quyền Ngủ đông',
-        subtitle: 'Phát hiện xung đột phân tách nhiệm vụ & rà soát quyền ngủ đông',
-        role: 'Lãnh đạo',
-        count: sodCount,
-        countLabel: 'xung đột',
-        status: sodCount > 0 ? 'danger' : 'ok',
-        route: '/sod-detector'
-      }
-    ];
-  }, [data]);
-
-  if (loading && !data) return <div className="card">Đang tải tổng quan an ninh RBAC...</div>;
-  if (!data) return null;
+  const v = (x) => (x === undefined || x === null ? undefined : x);
+  const steps = [
+    { id: 'b1', stepNo: 1, phase: 'input', title: 'Tổ chức và phạm vi', role: 'Quản trị', count: v(d?.usersCount), countLabel: 'nhân sự', status: 'ok', to: '/masters/scopes' },
+    { id: 'b2', stepNo: 2, phase: 'input', title: 'Vai trò và quyền', role: 'Bảo mật', count: v(d?.grantsCount), countLabel: 'quyền đã cấp', status: 'ok', to: '/matrix' },
+    { id: 'b3', stepNo: 3, phase: 'process', title: 'Yêu cầu truy cập', role: 'Nhân viên', count: v(d?.pendingJitRequests), countLabel: 'chờ duyệt', status: d?.pendingJitRequests ? 'warn' : 'ok', to: '/access-requests' },
+    { id: 'b4', stepNo: 4, phase: 'approve', title: 'Quyền tạm thời', role: 'Quản lý', count: v(d?.activeJitGrants), countLabel: 'đang mở', status: 'ok', to: '/masters/assignments' },
+    { id: 'b5', stepNo: 5, phase: 'approve', title: 'Cấp quyền khẩn cấp', role: 'An toàn thông tin', count: glass ? urgent.length : undefined, countLabel: 'phiên chưa đóng', status: urgent.length ? 'warn' : 'ok', to: '/break-glass' },
+    { id: 'b6', stepNo: 6, phase: 'finance', phaseLabel: '4. Kiểm soát', title: 'Xung đột quyền', role: 'Kiểm toán', count: v(d?.sodViolationsCount), countLabel: 'xung đột', status: d?.sodViolationsCount ? 'danger' : 'ok', to: '/sod-detector' },
+    { id: 'b7', stepNo: 7, phase: 'done', title: 'Rà soát định kỳ', role: 'Kiểm toán', count: reviews ? pending : undefined, countLabel: 'quyền chờ rà soát', status: pending ? 'warn' : 'ok', to: '/recertification' }
+  ];
 
   return (
-    <div>
-      <VinaWorkflowMap
-        title="Luồng Quản trị Truy cập Zero-Trust & IGA (7 Bước)"
-        subtitle="Từ Cây Phạm vi & Ma trận ABAC → Yêu cầu Tự phục vụ → Phê duyệt JIT → Break-Glass → Mô phỏng PDP NĐ 13 → Xử lý Xung đột SoD."
-        steps={workflowSteps}
-        activeStepId={activeStepId}
-        onSelectStep={(step) => {
-          setActiveStepId(step.id);
-          if (step?.route) navigate(step.route);
-        }}
-      />
+    <div className="kr" data-dash="tap-chi">
+      <section className="kr-cover">
+        <div className="kr-scene">
+          <VinaScene load={() => import('../scene/keyring.js')} data={locks} items={items} onPick={(i) => locks[i] && navigate(`/masters/roles/${encodeURIComponent(locks[i].code)}`)} label="Tường ổ khóa, mỗi ổ một vai trò" />
+          {d && !locks.length && <p className="kr-none">Chưa có vai trò nào</p>}
+        </div>
+        <div className="kr-title">
+          {reviews === undefined ? <Wait /> : reviews === null ? <><h1>Quyền cần rà soát</h1><Fail again={loadReviews} /></> : (
+            <>
+              <h1><strong>{num(pending)}</strong>quyền cần rà soát</h1>
+              <p>{due ? <>Đợt <Link to={`/recertification/${due.id}`}>{due.name}</Link> {late ? <b className="kr-late">đã quá hạn từ {when(due.dueDateUtc).split(' ').pop()}</b> : `hạn ${new Date(due.dueDateUtc).toLocaleDateString('vi-VN')}`}.</> : open.length ? 'Các đợt đang mở đã rà soát xong.' : <>Không có đợt rà soát nào đang mở. <Link to="/recertification">Mở đợt mới</Link></>}</p>
+            </>
+          )}
+        </div>
+      </section>
 
-      <div className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-label">Vai trò / Quyền</div>
-          <div className="kpi-value">{data.rolesCount} / {data.permsCount}</div>
-          <div className="kpi-sub">{data.grantsCount} cặp quyền được cấp</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Nhân sự hiệu lực</div>
-          <div className="kpi-value">{data.usersCount}</div>
-          <div className="kpi-sub">{data.assignmentsCount} gán vai trò đang mở</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Xung đột SoD</div>
-          <div className="kpi-value" style={{ color: data.sodViolationsCount > 0 ? '#dc2626' : '#059669' }}>
-            {data.sodViolationsCount}
-          </div>
-          <div className="kpi-sub">
-            <Link to="/sod-detector" style={{ color: '#0f766e', fontWeight: 600 }}>Xem & xử lý ngay →</Link>
-          </div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Yêu cầu JIT</div>
-          <div className="kpi-value">{data.pendingJitRequests} chờ · {data.activeJitGrants} hiệu lực</div>
-          <div className="kpi-sub">
-            <Link to="/access-requests" style={{ color: '#0f766e', fontWeight: 600 }}>Luồng phê duyệt JIT →</Link>
-          </div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Kiểm tra Chính sách</div>
-          <div className="kpi-value">{data.allowChecks} / {data.denyChecks}</div>
-          <div className="kpi-sub">ALLOW / DENY trong nhật ký</div>
-        </div>
-      </div>
+      <section className="kr-todo">
+        <h2>Đang chờ quyết định</h2>
+        {asks === undefined || glass === undefined ? <Wait /> : todoFail ? <Fail again={() => { loadAsks(); loadGlass(); }} /> : todo.length === 0 ? <p className="kr-note">Không có yêu cầu nào đang chờ.</p> : (
+          <ol>{todo.map((t) => <li key={t.id}><Link to={t.to} className={t.hot ? 'is-hot' : ''}><strong>{t.who}</strong><span>{t.what}</span><small>{t.state}</small></Link></li>)}</ol>
+        )}
+      </section>
 
-      <div className="grid-2">
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Phân bố Quyền & Nhân sự theo Vai trò</h2>
-            <Link to="/masters/roles" className="btn btn-sm">Quản trị Vai trò</Link>
-          </div>
-          <HorizontalRoleBarChart items={data.roleCoverage || []} title="" />
-        </div>
+      <aside className="kr-side">
+        {d === undefined ? <Wait /> : d === null ? <Fail again={loadDash} /> : (
+          <dl>
+            <div><dt>xung đột quyền</dt><dd><Link to="/sod-detector" className={d.sodViolationsCount ? 'is-bad' : ''}>{num(d.sodViolationsCount)}</Link></dd></div>
+            <div><dt>người giữ quá nhiều quyền</dt><dd><Link to="/reports">{num(d.overPrivilegedUsersCount)}</Link></dd></div>
+            <div><dt>quyền tạm thời đang mở</dt><dd><Link to="/masters/assignments">{num(d.activeJitGrants)}</Link></dd></div>
+          </dl>
+        )}
+      </aside>
 
-        <div className="card">
-          <div className="card-header">
-            <h2 className="card-title">Chỉ số Tuân thủ & Phân hệ Quyền</h2>
-            <Link to="/reports" className="btn btn-sm">Báo cáo BI chi tiết</Link>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-around', marginBottom: 12, flexWrap: 'wrap' }}>
-            <GaugeRing label="Least-Privilege" pct={data.leastPrivilegeCoveragePct} color="#0f766e" />
-            <GaugeRing label="Recertification Quý" pct={data.recertificationCompletionPct} color="#2563eb" />
-          </div>
-          <HorizontalModuleChart items={data.byModule || []} />
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-header">
-          <h2 className="card-title">Nhật ký Kiểm toán gần nhất (Bất biến SHA-256)</h2>
-          <Link to="/audit-logs" className="btn btn-sm">Xem toàn bộ Nhật ký</Link>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Thời gian</th>
-                <th>Hành động</th>
-                <th>Tác nhân</th>
-                <th>Đối tượng</th>
-                <th>Chi tiết</th>
-                <th>Kết quả</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(data.recentAudits || []).map((a) => (
-                <tr key={a.id}>
-                  <td className="mono">{new Date(a.createdAt).toLocaleString('vi-VN')}</td>
-                  <td><span className="badge badge-slate">{a.action}</span></td>
-                  <td>{a.actor}</td>
-                  <td className="mono">{a.target}</td>
-                  <td>{a.detail || '—'}</td>
-                  <td>
-                    {a.allowed === true ? <span className="badge badge-green">ALLOW</span>
-                      : a.allowed === false ? <span className="badge badge-red">DENY</span>
-                        : <span className="badge badge-slate">INFO</span>}
-                  </td>
-                </tr>
+      <section className="kr-rounds">
+        <h2>Các đợt rà soát</h2>
+        {reviews === undefined ? <Wait /> : reviews === null ? <Fail again={loadReviews} /> : camps.length === 0 ? <p className="kr-note">Chưa có đợt rà soát nào.</p> : (
+          <>
+            <ul>
+              {camps.slice(0, 5).map((c) => (
+                <li key={c.id}>
+                  <Link to={`/recertification/${c.id}`}>{c.name}</Link>
+                  <span className="kr-bar" role="img" aria-label={`Giữ ${c.certifiedCount}, thu hồi ${c.revokedCount}, chuyển cấp ${c.escalatedCount}, chưa xem ${c.pendingItems}`}>
+                    {[['giu', c.certifiedCount], ['thu', c.revokedCount], ['cap', c.escalatedCount], ['cho', c.pendingItems]].map(([k, n]) => n > 0 && <i key={k} className={`k-${k}`} style={{ flexGrow: n }}>{num(n)}</i>)}
+                  </span>
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            </ul>
+            <p className="kr-keys"><span className="k-giu">Giữ quyền</span><span className="k-thu">Thu hồi</span><span className="k-cap">Chuyển cấp</span><span className="k-cho">Chưa xem</span></p>
+          </>
+        )}
+      </section>
+
+      <section className="kr-log">
+        <h2>Vừa xảy ra</h2>
+        {d === undefined ? <Wait /> : d === null ? <Fail again={loadDash} /> : (d.recentAudits || []).length === 0 ? <p className="kr-note">Nhật ký chưa có dòng nào.</p> : (
+          <ul>{d.recentAudits.slice(0, 7).map((a) => <li key={a.id}><time>{when(a.createdAt)}</time><span><strong>{translateAuditAction(a.action)}</strong> {a.target}</span>{a.allowed === false && a.action === 'CHECK' && <em>Từ chối</em>}</li>)}</ul>
+        )}
+        <Link className="kr-more" to="/audit-logs">Toàn bộ nhật ký</Link>
+      </section>
+
+      <div className="kr-flow"><VinaWorkflowMap title="Quy trình phân quyền" steps={steps} activeStepId={pending ? 'b7' : 'b3'} onSelectStep={(s) => s?.to && navigate(s.to)} defaultCollapsed /></div>
     </div>
   );
 }

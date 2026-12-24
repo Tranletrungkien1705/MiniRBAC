@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MiniRBAC.Models;
+using MiniRBAC.Services;
 
 namespace MiniRBAC.Data;
 
@@ -19,6 +20,36 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> opt) : DbContext
     public DbSet<AccessReviewItem> AccessReviewItems => Set<AccessReviewItem>();
     public DbSet<AbacPolicyRule> AbacPolicyRules => Set<AbacPolicyRule>();
     public DbSet<BreakGlassSession> BreakGlassSessions => Set<BreakGlassSession>();
+
+    // shortcut: one lock per process, move it to the database when the app runs on more than one instance
+    private static readonly SemaphoreSlim AuditGate = new(1, 1);
+
+    /// <summary>Links new audit entries to the chain while saving, so two requests never continue from the same entry.</summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        var added = ChangeTracker.Entries<RbacAuditLog>().Where(e => e.State == EntityState.Added && e.Entity.EntryHash is null).Select(e => e.Entity).ToList();
+        if (added.Count == 0) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        await AuditGate.WaitAsync(cancellationToken);
+        try
+        {
+            foreach (var group in added.GroupBy(a => a.OrgId))
+            {
+                var prev = await AuditLogs.AsNoTracking().Where(a => a.OrgId == group.Key).OrderByDescending(a => a.Id).Select(a => a.EntryHash).FirstOrDefaultAsync(cancellationToken);
+                foreach (var a in group)
+                {
+                    a.PrevHash = prev;
+                    a.EntryHash = prev = SecurityUtil.ComputeAuditEntryHash(prev, a.OrgId, a.Action, a.Actor, a.Target, a.Detail, a.Allowed, a.CreatedAt);
+                }
+            }
+            return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        }
+        catch
+        {
+            foreach (var a in added) a.PrevHash = a.EntryHash = null;
+            throw;
+        }
+        finally { AuditGate.Release(); }
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {

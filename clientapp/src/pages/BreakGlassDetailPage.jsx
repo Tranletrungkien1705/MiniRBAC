@@ -128,7 +128,6 @@ export function BreakGlassDetailPage({ onNotify }) {
 
   // Inline workflow states
   const [l1Comment, setL1Comment] = useState('');
-  const [coApprover, setCoApprover] = useState('hanh.vu@vinacore.vn');
   const [l2Comment, setL2Comment] = useState('');
   const [revokeReason, setRevokeReason] = useState('');
   const [postReviewStatus, setPostReviewStatus] = useState('PASSED');
@@ -150,10 +149,6 @@ export function BreakGlassDetailPage({ onNotify }) {
         return;
       }
       setSession(bg);
-      setCoApprover((prev) => {
-        if (prev && prev !== bg.firstApprover && prev !== bg.userKey) return prev;
-        return bg.firstApprover === 'hanh.vu@vinacore.vn' ? 'minh.ngo@vinacore.vn' : 'hanh.vu@vinacore.vn';
-      });
 
       const roleCode = String(bg.roleCode || '').toUpperCase();
       const [
@@ -361,8 +356,7 @@ export function BreakGlassDetailPage({ onNotify }) {
       await apiFetch(`/api/v1/break-glass/${session.id}/approve-l2`, {
         method: 'POST',
         body: JSON.stringify({
-          comment: l2Comment.trim() || 'Đồng phê duyệt Cấp 2 & kích hoạt phiên khẩn cấp',
-          coApproverUserKey: coApprover.trim() || null
+          comment: l2Comment.trim() || 'Đồng phê duyệt Cấp 2 & kích hoạt phiên khẩn cấp'
         })
       });
       onNotify?.(`Đã kích hoạt phiên khẩn cấp ${session.sessionNo} (${session.durationMinutes} phút)`);
@@ -485,7 +479,7 @@ export function BreakGlassDetailPage({ onNotify }) {
         <div className="card-header" style={{ marginBottom: 12 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
-              <Link to="/break-glass" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
+              <Link to="/break-glass" style={{ color: '#612f8d', textDecoration: 'none', fontWeight: 600 }}>
                 Nâng quyền khẩn cấp
               </Link>{' '}
               / <span className="tnum">{session.sessionNo}</span>
@@ -561,7 +555,7 @@ export function BreakGlassDetailPage({ onNotify }) {
                   minWidth: 0
                 }}
               >
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: isDangerStep ? '#b91c1c' : active ? '#b45309' : completed ? '#00703c' : '#475569' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: isDangerStep ? '#b91c1c' : active ? '#b45309' : completed ? '#612f8d' : '#475569' }}>
                   {completed ? '✓ ' : active ? '● ' : ''}{st.title}
                 </div>
                 <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{st.desc}</div>
@@ -626,7 +620,7 @@ export function BreakGlassDetailPage({ onNotify }) {
               style={{
                 fontSize: 17,
                 color: session.postReviewStatus === 'PASSED'
-                  ? '#00703c'
+                  ? '#612f8d'
                   : session.postReviewStatus === 'VIOLATION'
                     ? '#dc2626'
                     : '#d97706'
@@ -674,7 +668,7 @@ export function BreakGlassDetailPage({ onNotify }) {
               <div className="info-kv-grid">
                 <div>
                   <strong>Người được cấp quyền:</strong>{' '}
-                  <Link to={`/masters/users/${encodeURIComponent(session.userKey)}`} style={{ color: '#00703c', fontWeight: 700, textDecoration: 'none' }}>
+                  <Link to={`/masters/users/${encodeURIComponent(session.userKey)}`} style={{ color: '#612f8d', fontWeight: 700, textDecoration: 'none' }}>
                     {session.userKey}
                   </Link>
                 </div>
@@ -804,24 +798,6 @@ export function BreakGlassDetailPage({ onNotify }) {
 
           {session.status === 'PENDING_L2' && (
             <form onSubmit={handleApproveL2} style={{ display: 'grid', gap: 10 }}>
-              <div className="form-field">
-                <label>Người Đồng phê duyệt Cấp 2 (Khác L1 và Người nhận quyền) *</label>
-                <select
-                  className="select"
-                  required
-                  value={coApprover}
-                  onChange={(e) => setCoApprover(e.target.value)}
-                >
-                  <option value="">-- Chọn người đồng phê duyệt Cấp 2 --</option>
-                  {directoryUsers
-                    .filter((u) => u.userKey !== session.firstApprover && u.userKey !== session.userKey)
-                    .map((u) => (
-                      <option key={u.userKey} value={u.userKey}>
-                        {userOptionLabel(u)}
-                      </option>
-                    ))}
-                </select>
-              </div>
               <div className="form-field">
                 <label>Ghi chú kích hoạt phiên khẩn cấp</label>
                 <input

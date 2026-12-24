@@ -337,42 +337,38 @@ public class RbacServiceTests
     }
 
     [Fact]
-    public async Task GlobalAdminAccounts_SeededIdempotently_InIdentityUsersAndUserRoles()
+    public async Task QuanTri_ChiTaoTuBienMoiTruong_KhoiDongLaiKhongGhiDeTaiKhoanDaCo()
     {
         var (db, svc, conn) = await NewSvc();
         using (conn)
         {
-            var expectedAdmins = new[] { "kientlt59@mmail.com", "kientlt59@gmail.com", "tltkien1705@gmail.com", "vun75584@gmail.com" };
-            foreach (var email in expectedAdmins)
-            {
-                var idUser = await db.IdentityUsers.FirstOrDefaultAsync(u => u.OrgId == TenantContext.DefaultOrgId && u.UserKey == email);
-                Assert.NotNull(idUser);
-                Assert.Equal("ACTIVE", idUser!.Status);
+            var org = TenantContext.DefaultOrgId;
+            async Task Upsert(string? emails) { await Seeder.UpsertGlobalAdminsAsync(db, emails, org, DateTime.UtcNow); await db.SaveChangesAsync(); }
+            await Upsert(null);
+            Assert.False(await db.IdentityUsers.AnyAsync(u => u.UserKey == "quantri@thu.vn"));
 
-                var ur = await db.UserRoles.FirstOrDefaultAsync(r => r.OrgId == TenantContext.DefaultOrgId && r.UserKey == email && r.RoleCode == "ADMIN");
-                Assert.NotNull(ur);
-                Assert.Equal("ACTIVE", ur!.Status);
+            await Upsert("QuanTri@thu.vn; quantri@thu.vn");
+            var user = await db.IdentityUsers.SingleAsync(u => u.UserKey == "quantri@thu.vn");
+            var role = await db.UserRoles.SingleAsync(r => r.UserKey == "quantri@thu.vn" && r.RoleCode == "ADMIN");
+            Assert.Equal(("ACTIVE", "ACTIVE"), (user.Status, role.Status));
+            var eff = ToJson(await svc.EffectiveAsync("quantri@thu.vn"));
+            Assert.Contains("RBAC.POLICY.MANAGE", eff.GetProperty("permissions").EnumerateArray().Select(x => x.GetString()));
 
-                var eff = ToJson(await svc.EffectiveAsync(email));
-                Assert.Contains("ADMIN", eff.GetProperty("roles").EnumerateArray().Select(x => x.GetString()));
-                Assert.Contains("RBAC.POLICY.MANAGE", eff.GetProperty("permissions").EnumerateArray().Select(x => x.GetString()));
-            }
-
-            // Re-seeding on existing DB with suspended/revoked state restores ACTIVE ADMIN without duplicates
-            var firstId = await db.IdentityUsers.FirstAsync(u => u.UserKey == "kientlt59@mmail.com");
-            var firstRole = await db.UserRoles.FirstAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN");
-            firstId.Status = "SUSPENDED";
-            firstRole.Status = "REVOKED";
+            user.Status = "SUSPENDED";
+            role.Status = "REVOKED";
             await db.SaveChangesAsync();
-
-            await Seeder.SeedAsync(db);
-
-            var restoredId = await db.IdentityUsers.AsNoTracking().FirstAsync(u => u.UserKey == "kientlt59@mmail.com");
-            var restoredRole = await db.UserRoles.AsNoTracking().FirstAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN");
-            Assert.Equal("ACTIVE", restoredId.Status);
-            Assert.Equal("ACTIVE", restoredRole.Status);
-            Assert.Equal(1, await db.IdentityUsers.CountAsync(u => u.UserKey == "kientlt59@mmail.com"));
-            Assert.Equal(1, await db.UserRoles.CountAsync(r => r.UserKey == "kientlt59@mmail.com" && r.RoleCode == "ADMIN"));
+            async Task<List<string>> Accounts() =>
+            [
+                .. await db.IdentityUsers.AsNoTracking().OrderBy(u => u.UserKey).Select(u => u.UserKey + u.Status + u.ClearanceLevel).ToListAsync(),
+                .. await db.UserRoles.AsNoTracking().OrderBy(r => r.Id).Select(r => r.UserKey + r.RoleCode + r.Status).ToListAsync()
+            ];
+            var before = await Accounts();
+            for (var i = 0; i < 2; i++)
+            {
+                await Seeder.SeedAsync(db);
+                await Upsert("QuanTri@thu.vn");
+            }
+            Assert.Equal(before, await Accounts());
         }
     }
 
@@ -447,4 +443,83 @@ public class RbacServiceTests
             Assert.Equal("DIRECT_ADMIN", ur.AssignmentSource);
         }
     }
+
+    [Fact]
+    public async Task JitRequest_TargetCannotApprove_LimitHolds_AndOverlapKeepsLaterGrant()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            await svc.UpsertRoleAsync(new RoleUpsertDto("JIT_T", "Vai trò thử", MaxJitHours: 10));
+            await Assert.ThrowsAsync<ArgumentException>(() => svc.CreateAccessRequestAsync(new AccessRequestCreateDto("a@x.vn", "JIT_T", null, 500, "Cần hỗ trợ kho"), "a@x.vn"));
+
+            async Task<long> Grant(int hours)
+            {
+                var id = ToJson(await svc.CreateAccessRequestAsync(new AccessRequestCreateDto("a@x.vn", "JIT_T", null, hours, "Cần hỗ trợ kho"), "a@x.vn")).GetProperty("request").GetProperty("id").GetInt64();
+                await Assert.ThrowsAsync<InvalidOperationException>(() => svc.AdvanceAccessRequestAsync(id, new AccessRequestActionDto("MANAGER_APPROVE"), "A@x.vn"));
+                await svc.AdvanceAccessRequestAsync(id, new AccessRequestActionDto("MANAGER_APPROVE"), "ql@x.vn");
+                await svc.AdvanceAccessRequestAsync(id, new AccessRequestActionDto("SECURITY_APPROVE"), "at@x.vn");
+                await svc.AdvanceAccessRequestAsync(id, new AccessRequestActionDto("PROVISION"), "at@x.vn");
+                return id;
+            }
+            await Grant(1); await Grant(8);
+            await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(2));
+            Assert.Equal("ACTIVE", (await db.UserRoles.AsNoTracking().SingleAsync(x => x.UserKey == "a@x.vn")).Status);
+            await svc.ExpireJitRequestsAsync(DateTime.UtcNow.AddHours(9));
+            Assert.Equal("EXPIRED", (await db.UserRoles.AsNoTracking().SingleAsync(x => x.UserKey == "a@x.vn")).Status);
+        }
+    }
+
+    [Fact]
+    public async Task ReviewCampaign_ClosedOrRevokedDecisions_StayAsTheyAre()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            await svc.AddRoleAsync("REV_T", "Vai trò thử"); await svc.AssignAsync("r@x.vn", "REV_T");
+            var camp = ToJson(await svc.CreateReviewCampaignAsync(new ReviewCampaignCreateDto("T-1", "Đợt thử", "Q4-2026"), "admin"));
+            var id = camp.GetProperty("campaign").GetProperty("id").GetInt64();
+            var item = camp.GetProperty("items").EnumerateArray().First(x => x.GetProperty("userKey").GetString() == "r@x.vn").GetProperty("id").GetInt64();
+            await svc.DecideReviewItemAsync(id, new ReviewItemDecisionDto(item, "REVOKE"), "admin");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.DecideReviewItemAsync(id, new ReviewItemDecisionDto(item, "CERTIFY"), "admin"));
+
+            await svc.CompleteReviewCampaignAsync(id, "admin");
+            var first = await db.AccessReviewCampaigns.AsNoTracking().SingleAsync(x => x.Id == id);
+            await Task.Delay(20); await svc.CompleteReviewCampaignAsync(id, "admin");
+            var second = await db.AccessReviewCampaigns.AsNoTracking().SingleAsync(x => x.Id == id);
+            Assert.Equal((first.Status, first.CompletedAtUtc), (second.Status, second.CompletedAtUtc));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.DecideReviewItemAsync(id, new ReviewItemDecisionDto(item, "REVOKE"), "admin"));
+        }
+    }
+
+    [Fact]
+    public async Task Scope_MovingParent_MovesChildren_AndRefusesLoops()
+    {
+        var (db, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            await svc.UpsertScopeAsync(new ScopeUnitUpsertDto("P1", "Vùng 1")); await svc.UpsertScopeAsync(new ScopeUnitUpsertDto("P2", "Vùng 2"));
+            await svc.UpsertScopeAsync(new ScopeUnitUpsertDto("K1", "Kho 1", ParentUnitCode: "P1")); await svc.UpsertScopeAsync(new ScopeUnitUpsertDto("G1", "Kệ 1", ParentUnitCode: "K1"));
+            await svc.UpsertScopeAsync(new ScopeUnitUpsertDto("K1", "Kho 1", ParentUnitCode: "P2"));
+            Assert.Equal("/P2/K1/G1/", (await db.OrgScopeUnits.AsNoTracking().SingleAsync(x => x.UnitCode == "G1")).MaterializedPath);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.UpsertScopeAsync(new ScopeUnitUpsertDto("P2", "Vùng 2", ParentUnitCode: "G1")));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => svc.DeleteScopeAsync("K1"));
+        }
+    }
+
+    [Fact]
+    public async Task DenyPolicy_NeedsBlockedGroup_AndNightWindowCrossesMidnight()
+    {
+        var (_, svc, conn) = await NewSvc();
+        using (conn)
+        {
+            await Assert.ThrowsAsync<ArgumentException>(() => svc.UpsertAbacPolicyAsync(new AbacPolicyUpsertDto("D1", "Chặn", Effect: "DENY")));
+            await svc.AddRoleAsync("NIGHT", "Ca đêm"); await svc.AddPermissionAsync("NIGHT.OPEN", "Mở kho đêm", "Kho");
+            await svc.GrantAsync("NIGHT", "NIGHT.OPEN"); await svc.AssignAsync("n@x.vn", "NIGHT");
+            await svc.UpsertAbacPolicyAsync(new AbacPolicyUpsertDto("N1", "Ca đêm", TargetPermissionPattern: "NIGHT.*", AllowedStartHourVn: 22, AllowedEndHourVn: 6));
+            async Task<bool> At(int h) => ToJson(await svc.EvaluatePolicyAsync(new PolicyCheckRequest("n@x.vn", "NIGHT.OPEN", HourVn: h))).GetProperty("allowed").GetBoolean();
+            Assert.True(await At(23)); Assert.True(await At(3)); Assert.False(await At(12));
+        }
+    }
 }
+

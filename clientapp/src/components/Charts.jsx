@@ -22,7 +22,7 @@ export function HorizontalRoleBarChart({ items = [], title = 'Phân bố Quyền
                 {r.code}
               </text>
               <rect x={labelW} y={y + 2} width={barMaxW} height={10} rx="4" fill="#f1f5f9" />
-              <rect x={labelW} y={y + 2} width={grantW} height={10} rx="4" fill="#0f766e" />
+              <rect x={labelW} y={y + 2} width={grantW} height={10} rx="4" fill="#612f8d" />
               <rect x={labelW} y={y + 14} width={userW} height={7} rx="3" fill="#2563eb" />
               <text x={labelW + barMaxW + 8} y={y + 12} fontSize="10.5" fill="#475569">
                 {r.grants || 0} quyền · {r.users || 0} user
@@ -32,7 +32,7 @@ export function HorizontalRoleBarChart({ items = [], title = 'Phân bố Quyền
         })}
       </svg>
       <div style={{ display: 'flex', gap: 16, fontSize: 11.5, color: '#475569', marginTop: 4 }}>
-        <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#0f766e', borderRadius: 2, marginRight: 5 }} />Số quyền Grant</span>
+        <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#612f8d', borderRadius: 2, marginRight: 5 }} />Số quyền Grant</span>
         <span><span style={{ display: 'inline-block', width: 10, height: 10, background: '#2563eb', borderRadius: 2, marginRight: 5 }} />Số nhân sự đang giữ</span>
       </div>
     </div>
@@ -65,7 +65,7 @@ export function HorizontalModuleChart({ items = [] }) {
   );
 }
 
-export function GaugeRing({ label, pct = 0, color = '#0f766e' }) {
+export function GaugeRing({ label, pct = 0, color = '#612f8d' }) {
   const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
   const r = 42;
   const c = 2 * Math.PI * r;

@@ -473,7 +473,7 @@ export function AccessRequestDetailPage({ onNotify }) {
         <div className="card-header" style={{ marginBottom: 12 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>
-              <Link to="/access-requests" style={{ color: '#00703c', textDecoration: 'none', fontWeight: 600 }}>
+              <Link to="/access-requests" style={{ color: '#612f8d', textDecoration: 'none', fontWeight: 600 }}>
                 Yêu cầu truy cập &amp; cấp quyền tạm thời
               </Link>{' '}
               / <span className="tnum">{request.requestNo}</span>
@@ -548,14 +548,14 @@ export function AccessRequestDetailPage({ onNotify }) {
               <div
                 key={st.key}
                 style={{
-                  border: `1px solid ${active ? '#00703c' : completed ? '#86efac' : '#e2e8f0'}`,
+                  border: `1px solid ${active ? '#612f8d' : completed ? '#86efac' : '#e2e8f0'}`,
                   background: active ? '#ecfdf5' : completed ? '#f0fdf4' : '#f8fafc',
                   borderRadius: 8,
                   padding: '9px 11px',
                   minWidth: 0
                 }}
               >
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: active || completed ? '#00703c' : '#475569' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: active || completed ? '#612f8d' : '#475569' }}>
                   {completed ? '✓ ' : active ? '● ' : ''}{st.title}
                 </div>
                 <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{st.desc}</div>
@@ -615,7 +615,7 @@ export function AccessRequestDetailPage({ onNotify }) {
             <div className="kpi-label">Kiểm tra xung đột quyền</div>
             <div
               className="kpi-value"
-              style={{ fontSize: 21, color: request.sodConflictSummary || sodViolations.length > 0 ? '#dc2626' : '#00703c' }}
+              style={{ fontSize: 21, color: request.sodConflictSummary || sodViolations.length > 0 ? '#dc2626' : '#612f8d' }}
             >
               {parsedSodEntries.length > 0 ? `${parsedSodEntries.length} xung đột` : '0 xung đột'}
             </div>
@@ -654,8 +654,8 @@ export function AccessRequestDetailPage({ onNotify }) {
                   <div style={{ fontWeight: 700, fontSize: 14 }}>
                     {targetUser?.fullName || request.targetUserKey}
                   </div>
-                  <div style={{ color: '#00703c', fontSize: 12.5 }}>
-                    <Link to={`/masters/users/${encodeURIComponent(request.targetUserKey)}`} style={{ color: '#00703c', textDecoration: 'none' }}>
+                  <div style={{ color: '#612f8d', fontSize: 12.5 }}>
+                    <Link to={`/masters/users/${encodeURIComponent(request.targetUserKey)}`} style={{ color: '#612f8d', textDecoration: 'none' }}>
                       {request.targetUserKey}
                     </Link>
                   </div>
@@ -755,7 +755,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                   style={{
                     width: `${remainingPct}%`,
                     height: '100%',
-                    background: remainingPct <= 15 ? '#dc2626' : '#00703c',
+                    background: remainingPct <= 15 ? '#dc2626' : '#612f8d',
                     transition: 'width 0.5s linear'
                   }}
                 />
@@ -935,7 +935,7 @@ export function AccessRequestDetailPage({ onNotify }) {
                   })}
                   {sodViolations.length === 0 && (
                     <tr>
-                      <td colSpan={4} style={{ textAlign: 'center', color: '#00703c', padding: 14 }}>
+                      <td colSpan={4} style={{ textAlign: 'center', color: '#612f8d', padding: 14 }}>
                         Không ghi nhận xung đột phân tách nhiệm vụ hiện hữu trên tài khoản này.
                       </td>
                     </tr>

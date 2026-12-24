@@ -183,4 +183,36 @@ public class SecurityAndApiTests(MiniRbacWebFactory factory) : IClassFixture<Min
         Assert.True(biJson.GetProperty("sodRiskHeatmap").GetArrayLength() >= 4);
         Assert.True(biJson.GetProperty("zeroTrustScorecard").GetProperty("overallZeroTrustScore").GetDouble() > 0);
     }
+
+    [Fact]
+    public async Task OrgCookie_IsIgnoredForNormalUsers()
+    {
+        var admin = factory.CreateClient(); admin.DefaultRequestHeaders.Add("X-Test-User", "admin@minisso.dev");
+        var other = (await (await admin.PostAsJsonAsync("/api/v1/orgs", new { name = "Công ty khác" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        async Task<JsonElement> Orgs(string role)
+        {
+            var c = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+            c.DefaultRequestHeaders.Add("X-Test-User", "u@x.vn"); c.DefaultRequestHeaders.Add("X-Test-Role", role); c.DefaultRequestHeaders.Add("Cookie", $"vc_org_id={other}");
+            return await c.GetFromJsonAsync<JsonElement>("/api/orgs");
+        }
+        Assert.Equal(other, (await Orgs("ADMIN")).GetProperty("currentOrgId").GetGuid());
+        var user = await Orgs("STAFF");
+        Assert.NotEqual(other, user.GetProperty("currentOrgId").GetGuid());
+        Assert.Single(user.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task EmptyBodies_Return400_AndParallelWritesKeepAuditChainValid()
+    {
+        var c = factory.CreateClient(); c.DefaultRequestHeaders.Add("X-Test-User", "admin@minisso.dev");
+        foreach (var (method, url) in new[] { ("POST", "/api/roles/ADMIN/grant"), ("POST", "/api/roles/ADMIN/revoke"), ("POST", "/api/users/u1/assign"), ("POST", "/api/users/u1/unassign"),
+                     ("PUT", "/api/v1/scopes/Z1"), ("PUT", "/api/v1/sod-rules/Z1"), ("PUT", "/api/v1/abac-policies/Z1") })
+        {
+            var r = await c.SendAsync(new HttpRequestMessage(new HttpMethod(method), url) { Content = JsonContent.Create(new { }) });
+            Assert.True(r.StatusCode == HttpStatusCode.BadRequest, $"{method} {url}: {r.StatusCode}");
+        }
+        await Task.WhenAll(Enumerable.Range(0, 24).Select(i => c.GetAsync($"/api/check?user=u{i}@x.vn&permission=HR.PAYROLL.RUN")));
+        Assert.True((await c.GetFromJsonAsync<JsonElement>("/api/v1/audit-logs/verify-chain")).GetProperty("valid").GetBoolean());
+    }
 }
+
