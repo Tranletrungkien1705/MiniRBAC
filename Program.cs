@@ -218,6 +218,7 @@ app.Use(async (ctx, next) =>
     }
     await next();
 });
+app.Use(MiniRBAC.Services.SessionTenant.InvokeAsync);
 
 app.UseDefaultFiles();
 app.UseStaticFiles();

@@ -73,9 +73,9 @@ public class AccountGateTests
             Assert.Equal(HttpStatusCode.OK, (await Call(who, "/healthz")).StatusCode);
             Assert.NotEqual(HttpStatusCode.Forbidden, (await Call(who, "/api/auth/logout", true)).StatusCode);
         }
-        foreach (var who in new[] { "User|ACME", "Sales|ACME", "Dealer|ACME", "User|", "Sales,VaiLa|", "Qu%E1%BA%A3n%20l%C3%BD|", "securityofficer|ACME", "security%20officer|ACME", "security|ACME", "auditor|ACME", "kiemtoan|ACME", "ki%E1%BB%83m%20to%C3%A1n|ACME", "service_mgr|ACME", "warranty_spec|ACME", "po_creator|ACME", "po_approver|ACME", "staff|ACME" })
+        foreach (var who in new[] { "User|VinaCore", "Sales|VinaCore", "Dealer|VinaCore", "User|", "Sales,VaiLa|", "Qu%E1%BA%A3n%20l%C3%BD|", "securityofficer|VinaCore", "security%20officer|VinaCore", "security|VinaCore", "auditor|VinaCore", "kiemtoan|VinaCore", "ki%E1%BB%83m%20to%C3%A1n|VinaCore", "service_mgr|VinaCore", "warranty_spec|VinaCore", "po_creator|VinaCore", "po_approver|VinaCore", "staff|VinaCore" })
             Assert.True((await Call(who, read)) is { StatusCode: HttpStatusCode.OK }, who);
-        Assert.DoesNotContain((await Call("User|ACME", write, true)).StatusCode, new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden });
+        Assert.DoesNotContain((await Call("User|VinaCore", write, true)).StatusCode, new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden });
     }
 
     [Fact]
