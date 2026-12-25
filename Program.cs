@@ -147,6 +147,7 @@ app.Use(async (ctx, next) =>
 FleetObs.ReportLicense(ssoAuthority, "minirbac");
 app.UseAuthentication();
 app.UseAuthorization();
+app.Use(MiniRBAC.Services.AccountGate.InvokeAsync);
 
 // Mọi thao tác ghi lên vai trò, quyền, tổ chức và phê duyệt chỉ dành cho quản trị viên;
 // người dùng thường chỉ được tự gửi yêu cầu JIT hoặc Break-Glass.
