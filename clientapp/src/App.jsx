@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { apiFetch, setUnauthorizedHandler } from './api';
 import { Layout } from './components/Layout';
@@ -79,6 +79,18 @@ function AppInner() {
   });
   const [orgs, setOrgs] = useState([]);
   const [currentOrgId, setCurrentOrgId] = useState('');
+  const [accessOrgSwitching, setAccessOrgSwitching] = useState(false);
+  const accessOrgSwitchRef = useRef(false);
+  const accessWritingRef = useRef(false);
+  const [accessWriting, setAccessWritingState] = useState(false);
+  const isAccessOrgSwitching = useCallback(() => accessOrgSwitchRef.current, []);
+  const isAccessWriting = useCallback(() => accessWritingRef.current, []);
+  const setAccessWriting = useCallback(value => {
+    if (value && (accessWritingRef.current || accessOrgSwitchRef.current)) return false;
+    accessWritingRef.current = value;
+    setAccessWritingState(value);
+    return true;
+  }, []);
   const [toast, setToast] = useState(null);
 
   const notify = useCallback((msg, isError = false) => {
@@ -88,7 +100,7 @@ function AppInner() {
 
   const loadOrgs = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/orgs');
+      const res = await apiFetch('/api/orgs', window.location.pathname === '/access-requests' ? { cache: 'no-store', _vcRefreshRetried: true } : {});
       setOrgs(res.items || []);
       setCurrentOrgId(res.currentOrgId || '');
     } catch (err) {
@@ -125,12 +137,19 @@ function AppInner() {
   }, [checkSession]);
 
   const switchOrg = async (orgId) => {
+    if (accessWritingRef.current) { notify('Đợi thao tác xét quyền kết thúc trước khi đổi tổ chức.', true); return; }
+    if (accessOrgSwitchRef.current) return;
+    // The JIT list may be entered while the org cookie request is still pending.
+    accessOrgSwitchRef.current = true;
+    setAccessOrgSwitching(true);
     try {
-      await apiFetch(`/api/v1/orgs/${orgId}/switch`, { method: 'POST' });
+      await apiFetch(`/api/v1/orgs/${orgId}/switch`, { method: 'POST', ...(location.pathname === '/access-requests' ? { _vcRefreshRetried: true } : {}) });
       setCurrentOrgId(orgId);
       notify('Đã chuyển ngữ cảnh Tổ chức');
       window.location.reload();
     } catch (err) {
+      accessOrgSwitchRef.current = false;
+      setAccessOrgSwitching(false);
       notify(err.message, true);
     }
   };
@@ -217,6 +236,7 @@ function AppInner() {
         orgs={orgs}
         currentOrgId={currentOrgId}
         onSwitchOrg={switchOrg}
+        accessOrgSwitching={accessOrgSwitching}
         onLogout={logout}
         onNotify={notify}
         pageTitle={pageTitle}
@@ -225,7 +245,7 @@ function AppInner() {
         <Routes>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/matrix" element={<MatrixPage onNotify={notify} />} />
-          <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} />} />
+          <Route path="/access-requests" element={<AccessRequestsPage onNotify={notify} orgId={currentOrgId} orgName={Array.isArray(orgs) ? orgs.find(o=>String(o.id).toLowerCase()===String(currentOrgId).toLowerCase())?.name || '' : ''} orgSwitching={accessOrgSwitching} isOrgSwitching={isAccessOrgSwitching} externalWriting={accessWriting} isExternalWriting={isAccessWriting} onWriting={setAccessWriting} />} />
           <Route path="/access-requests/:id" element={<AccessRequestDetailPage onNotify={notify} />} />
           <Route path="/break-glass" element={<BreakGlassPage onNotify={notify} />} />
           <Route path="/break-glass/:id" element={<BreakGlassDetailPage onNotify={notify} />} />

@@ -43,8 +43,10 @@ export function slugifyFileName(text) {
     .replace(/^-+|-+$/g, '') || 'bao-cao';
 }
 
-export async function downloadBinary(url, fallbackName, options = {}) {
+export async function downloadBinary(url, fallbackName, options = {}, guard = null) {
+  guard?.();
   const res = await fetch(url, { credentials: 'include', ...options });
+  guard?.();
   if (!res.ok) {
     if (res.status === 401) {
       onUnauthorized?.();
@@ -58,7 +60,9 @@ export async function downloadBinary(url, fallbackName, options = {}) {
     }
     throw new Error(msg);
   }
+  guard?.();
   const blob = await res.blob();
+  guard?.();
   const cd = res.headers.get('content-disposition') || '';
   const m = cd.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
   const fileName = m ? decodeURIComponent(m[1]) : fallbackName;
@@ -66,26 +70,32 @@ export async function downloadBinary(url, fallbackName, options = {}) {
   const a = document.createElement('a');
   a.href = href;
   a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(href);
+  try {
+    document.body.appendChild(a);
+    guard?.();
+    a.click();
+  } finally {
+    a.remove();
+    URL.revokeObjectURL(href);
+  }
 }
 
-export function exportTableXlsx(title, sheetName, columns, rows, fileName, subtitle = '') {
+export function exportTableXlsx(title, sheetName, columns, rows, fileName, subtitle = '', lifecycle = {}) {
   const base = slugifyFileName(fileName || title);
   return downloadBinary('/api/v1/export/table.xlsx', `${base}.xlsx`, {
     method: 'POST',
+    ...(lifecycle.noReplay ? { _vcRefreshRetried: true } : {}),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title, subtitle, sheetName, columns, rows, fileName: `${base}.xlsx` })
-  });
+  }, lifecycle.guard);
 }
 
-export function exportTablePdf(title, subtitle, columns, rows, landscape = false, fileName = '') {
+export function exportTablePdf(title, subtitle, columns, rows, landscape = false, fileName = '', lifecycle = {}) {
   const base = slugifyFileName(fileName || title);
   return downloadBinary('/api/v1/export/table.pdf', `${base}.pdf`, {
     method: 'POST',
+    ...(lifecycle.noReplay ? { _vcRefreshRetried: true } : {}),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ title, subtitle, columns, rows, landscape, fileName: `${base}.pdf` })
-  });
+  }, lifecycle.guard);
 }

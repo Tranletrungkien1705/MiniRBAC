@@ -7,6 +7,7 @@ import {
   VinaSkyTopbar
 } from '../vinacore-ui';
 import { ModalBackdrop } from './BackdropOverlay';
+import { SCREEN_KEY as ACCESS_REQUESTS_SCREEN_KEY } from '../pages/accessRequestModel.mjs';
 
 const ShieldCheckIcon = () => (
   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -84,6 +85,7 @@ export function Layout({
   orgs,
   currentOrgId,
   onSwitchOrg,
+  accessOrgSwitching = false,
   onLogout,
   onNotify,
   pageTitle,
@@ -92,11 +94,17 @@ export function Layout({
 }) {
   const [exportBusy, setExportBusy] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  const pageExport = useVinaPageExportContext();
+  const pageExportContext = useVinaPageExportContext();
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
-  const exportAllowed = EXPORT_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
+  const accessWorkspace = pathname === '/access-requests';
+  const pageExport = accessWorkspace ? pageExportContext.exportConfig : pageExportContext;
+  const legacyExportRoute = EXPORT_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p));
+  // Opt-in owner matching for the new JIT list, without changing other route owners.
+  const exportAllowed = accessWorkspace
+    ? !accessOrgSwitching && pageExport?.screenKey === ACCESS_REQUESTS_SCREEN_KEY
+    : legacyExportRoute && pageExport?.screenKey !== ACCESS_REQUESTS_SCREEN_KEY;
   const canExcel = exportAllowed && !!pageExport?.onExportExcel;
   const canPdf = exportAllowed && !!pageExport?.onExportPdf;
 
@@ -110,14 +118,17 @@ export function Layout({
     }
     setExportBusy(true);
     try {
-      await handler();
+      const task = handler();
+      if (accessWorkspace && (!task || typeof task.then !== 'function')) throw new Error('Phạm vi xuất đã thay đổi; không có tác vụ xuất hiện tại.');
+      await task;
+      if (accessWorkspace && window.location.pathname !== '/access-requests') return;
       onNotify?.(
         kind === 'xlsx'
           ? `Đã xuất Excel: ${pageExport?.title || pageTitle}`
           : `Đã xuất PDF: ${pageExport?.title || pageTitle}`
       );
     } catch (err) {
-      onNotify?.(err.message, true);
+      if (!accessWorkspace || window.location.pathname === '/access-requests') onNotify?.(err.message, true);
     } finally {
       setExportBusy(false);
     }
@@ -143,9 +154,11 @@ export function Layout({
               <select
                 className="select topbar-org-select"
                 aria-label="Chọn tổ chức"
-                value={currentOrgId || orgs[0]?.id || ''}
+                value={accessWorkspace ? (currentOrgId || '') : (currentOrgId || orgs[0]?.id || '')}
+                disabled={accessWorkspace && accessOrgSwitching}
                 onChange={(e) => onSwitchOrg?.(e.target.value)}
               >
+                {accessWorkspace && !currentOrgId && <option value="">Chưa xác định tổ chức</option>}
                 {orgs.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name} ({o.orgCode || 'TENANT'})
@@ -174,9 +187,9 @@ export function Layout({
         )}
       />
 
-      <main className="vsky-main">
+      <main className="vsky-main" data-workspace-v2={accessWorkspace ? 'access-requests' : undefined}>
         <div className="page-subbar no-print">
-          <h1 className="topbar-title">{pageTitle}</h1>
+          {accessWorkspace ? <span className="ar-context">MiniRBAC / Xét quyền truy cập</span> : <h1 className="topbar-title">{pageTitle}</h1>}
           {(canExcel || canPdf) && (
             <div className="page-subbar-actions">
               {canExcel && (
